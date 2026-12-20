@@ -52,7 +52,8 @@ export function mountMainMenu(container) {
 
   function navigate(id) {
     soundManager.playNavigate();
-    router.push(id);
+    if (id === 'notes') document.dispatchEvent(new CustomEvent('bcc:show-notes'));
+    else router.push(id);
   }
 
   const component = {
@@ -82,6 +83,7 @@ export function mountMainMenu(container) {
       }
       const num = parseInt(e.key);
       if (num >= 1 && num <= items.length) {
+        e.preventDefault();
         navigate(items[num - 1].id);
         return true;
       }

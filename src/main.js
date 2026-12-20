@@ -12,6 +12,7 @@ import './styles/menu.css';
 import './styles/boot.css';
 import './styles/viewer.css';
 import './styles/notes.css';
+import './styles/notes-window.css';
 import './styles/docimport.css';
 
 // ── Core ─────────────────────────────────────────────────────────────────────
@@ -38,7 +39,7 @@ import { mountProfileView }  from './ui/ProfileView.js';
 import { mountSettingsView } from './ui/SettingsView.js';
 import { mountTerminalOutput } from './ui/TerminalOutput.js';
 import { mountLoginView }    from './ui/LoginView.js';
-import { mountNotesView }      from './ui/NotesView.js';
+import { mountNotesWindow } from './ui/NotesWindow.js';
 import { mountDocImportView }  from './ui/DocImportView.js';
 import { mountAccountsView }   from './ui/AccountsView.js';
 import { checkForUpdates, checkUpdate } from './utils/updater.js';
@@ -95,7 +96,6 @@ async function init() {
   router.register('settings',        mountSettingsView);
   router.register('terminal-output', mountTerminalOutput);
   router.register('login',           mountLoginView);
-  router.register('notes',           mountNotesView);
   router.register('doc-import',     mountDocImportView);
   router.register('accounts',       mountAccountsView);
 
@@ -108,6 +108,7 @@ async function init() {
   // 8. Boot sequence → then main menu
   await Promise.all([runBootSequence(contentEl, updatePromise), restoration]);
   document.dispatchEvent(new CustomEvent("bcc:session-changed"));
+  mountNotesWindow(document.getElementById('app'), document.getElementById('terminal-bar'));
   await router.replace('main-menu');
 
   // 9. Afficher la version dans le titre de la fenêtre

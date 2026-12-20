@@ -41,3 +41,12 @@ Les notes et images occupent le stockage local du profil. En cas d’alerte **NO
 L’accès administrateur est à saisir à chaque session. Le client retire l’ancienne clé locale au démarrage et oublie le jeton en mémoire à la déconnexion. Le jeton doit permettre la lecture et l’écriture des contenus du dépôt documentaire. Les protections de sa branche par défaut restent applicables.
 
 En cas d’indisponibilité du réseau, la liste des archives peut être ancienne. En cas de conflit, conserver une copie du texte saisi puis rouvrir les archives et comparer avec la version publiée. Renommer vers un chemin déjà occupé est refusé. La lecture par l’API Contents est limitée aux contenus encodés en base64, avec une limite de 1 Mio appliquée aux nouvelles écritures par fichier.
+
+## Fenêtre Notes
+
+Après le démarrage, utiliser **F2** ou le bouton **NOTES** en bas à droite depuis n’importe quelle vue, y compris le lecteur d’archives. Le menu principal conserve son raccourci **2**.
+
+- Déplacer la fenêtre par la barre de titre et ajuster sa taille par le coin inférieur droit. Le terminal mémorise ces dimensions et la position sur ce poste.
+- Double-cliquer sur la barre de titre ou utiliser **□** pour agrandir les notes. Répéter pour restaurer la taille précédente.
+- Utiliser **─** ou **F2** pour réduire la fenêtre en conservant la page, la sélection et la saisie. Le carré du bouton NOTES reste allumé. Cliquer sur ce bouton pour la retrouver.
+- **Échap** quitte d’abord la saisie ou le mode actif, puis réduit les notes. **×** enregistre les changements et ferme la fenêtre. Si le stockage est saturé, rouvrir les notes et exporter le classeur avant de quitter BCC.

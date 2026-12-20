@@ -13,15 +13,17 @@ test('hors ligne, le menu et les notes restent accessibles', async ({page}) => {
   await page.locator('[data-id="notes"]').click();
   await page.locator('#notes-new').click();
   await expect(page.locator('.note-textarea')).toBeVisible();
-  await page.locator('#header-btn-home').click();
+  await page.locator('#notes-close').click();
+  await expect(page.locator('#notes-window')).toBeHidden();
   await expect(page.locator('[data-id="notes"]')).toBeVisible();
 });
 
-test('une modification est vidée avant le changement de vue', async ({page}) => {
+test('la fermeture des notes enregistre la dernière saisie', async ({page}) => {
   await page.locator('[data-id="notes"]').click();
   await page.locator('#notes-new').click();
   await page.locator('.note-textarea').fill('Chronologie 17');
-  await page.locator('#header-btn-home').click();
+  await page.locator('#notes-close').click();
+  await expect(page.locator('#notes-window')).toBeHidden();
   await page.locator('[data-id="notes"]').click();
   await expect(page.locator('.note-textarea')).toHaveValue('Chronologie 17');
   await page.locator('.notes-page-add').click();
@@ -51,7 +53,7 @@ test('montages échoués, navigation concurrente, historique et focus', async ({
     const slow = router.push('slow');
     while (router.current() !== 'slow') await new Promise(resolve => setTimeout(resolve, 20));
     const first = router.replace('main-menu');
-    results.push(await router.push('notes'), await first);
+    results.push(await router.push('profile'), await first);
     release();
     results.push(await slow, router.current(), focusManager.current().id);
     return results;
@@ -168,4 +170,96 @@ test('compte MJ, jeton temporaire et préparation d’un renommage interrompu', 
   await expect(page.locator('#di-feedback')).toContainText('503');
   await expect(page.locator('#di-content')).toHaveValue('# Chronologie');
   expect(await page.evaluate(() => localStorage.getItem('bcc_github-admin-token'))).toBeNull();
+});
+
+test('F2, réduction et agrandissement par-dessus une archive conservent la saisie', async ({page}) => {
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('bcc:open-viewer',
+    { detail: { name: 'journal.md', content: '# Indice' } })));
+  const frame = page.locator('#notes-window');
+  const dock = page.locator('#notes-toggle');
+  await dock.click();
+  await page.locator('#notes-new').click();
+  const note = frame.locator('textarea');
+  await note.fill('Agent 21');
+  const initial = await frame.boundingBox();
+  await page.getByRole('button', { name:'Agrandir' }).click();
+  expect((await frame.boundingBox()).width).toBeGreaterThan(initial.width);
+  await page.getByRole('button', { name:'Réduire' }).click();
+  await expect(frame).toBeHidden();
+  await expect(page.locator('.doc-content')).toBeVisible();
+  await page.keyboard.press('F2');
+  await expect(note).toBeFocused();
+  await page.keyboard.type(' : C');
+  await expect(note).toHaveValue('Agent 21 : C');
+  await page.getByRole('button', { name:'Restaurer' }).click();
+  expect(await frame.boundingBox()).toEqual(initial);
+  await page.keyboard.press('F2');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#doc-viewer-overlay')).toHaveCount(0);
+  await dock.click();
+  await expect(note).toHaveValue('Agent 21 : C');
+});
+
+test('déplacement, redimensionnement et changement de vue sans recréer les notes', async ({page}) => {
+  const frame = page.locator('#notes-window');
+  await page.keyboard.press('F2');
+  await page.locator('.notes-page-add').click();
+  const original = await frame.boundingBox();
+  async function drag(selector, dx, dy) {
+    const rect = await page.locator(selector).boundingBox();
+    const x = rect.x + rect.width - 6, y = rect.y + rect.height - 6;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, {steps: 5});
+    await page.mouse.up();
+  }
+  await drag('.notes-caption', -110, 12);
+  await drag('.notes-grip', -90, -70);
+  const moved = await frame.boundingBox();
+  expect(moved.x).toBeLessThan(original.x);
+  expect(moved.width).toBeLessThan(original.width);
+  expect(moved.height).toBeLessThan(original.height);
+  await page.locator('#notes-minimize').click();
+  await page.locator('[data-id="settings"]').click();
+  await expect(page.locator('#header-btn-home')).toBeVisible();
+  await page.keyboard.press('F2');
+  await expect(page.locator('.notes-page-tab.active')).toContainText('PAGE 2');
+  expect(await frame.boundingBox()).toEqual(moved);
+  await page.setViewportSize({width:800,height:600});
+  await expect(page.locator('#notes-close')).toBeInViewport();
+  await expect(page.locator('#notes-new')).toBeInViewport();
+  await page.locator('#header-btn-home').click();
+  await expect(page.locator('[data-id="notes"]')).toBeVisible();
+  await expect(page.locator('.notes-page-tab.active')).toContainText('PAGE 2');
+  await page.locator('#notes-close').click();
+  await expect(frame).toBeHidden();
+});
+
+test('double-clic et touche Échap gardent le clavier dans la bonne fenêtre', async ({page}) => {
+  await page.setViewportSize({width: 1024, height: 680});
+  await page.keyboard.press('2');
+  const caption = page.locator('.notes-caption');
+  await caption.dblclick();
+  await expect(page.locator('#notes-maximize')).toHaveAttribute('title','Restaurer');
+  await caption.dblclick();
+  await expect(page.locator('#notes-maximize')).toHaveAttribute('title','Agrandir');
+  await page.locator('#notes-new').click();
+  await page.keyboard.type('Incident 0091');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#notes-window')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#notes-window')).toBeHidden();
+  await page.keyboard.press('2');
+  await expect(page.locator('.note-textarea')).toHaveValue('Incident 0091');
+});
+
+test('les raccourcis restent dans Notes après la création d’une page', async ({page}) => {
+  await page.keyboard.press('F2');
+  await page.locator('.notes-page-add').click();
+  await page.keyboard.press('c');
+  await expect(page.locator('.connect-mode-indicator')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.connect-mode-indicator')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#notes-window')).toBeHidden();
 });

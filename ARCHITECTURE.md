@@ -40,3 +40,7 @@ Le transport borne chaque requête GitHub JS à 10 secondes. Le client Rust born
 ### Limites avant migration serveur
 
 Le client actuel vérifie encore les droits localement. Un identifiant restauré ne constitue pas une preuve d’identité pour un futur serveur. Le jeton de lecture intégré au client, le stockage historique des mots de passe dans le dépôt et les contrôles côté client devront être remplacés avant les transmissions confidentielles. Les notes restent communes au profil local de l’application.
+
+## Fenêtre Notes
+
+`src/ui/NotesWindow.js` monte une seule fenêtre dans `#app`, indépendante du conteneur du routeur. Le bouton permanent, F2 et l’événement `bcc:show-notes` du menu utilisent la même instance. La réduction termine l’écriture différée et masque le contenu. La fermeture annule son signal, détache les écouteurs et libère la vue. Les touches de la fenêtre sont traitées localement pour préserver la navigation et le clavier du lecteur sous-jacent. Seule la géométrie normale est enregistrée dans `bcc_notes-window`.

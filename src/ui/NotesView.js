@@ -1,5 +1,3 @@
-import { focusManager } from '../core/focusManager.js';
-import { router } from '../core/router.js';
 import { soundManager } from '../core/soundManager.js';
 import { makePage, makeNote } from '../features/notes/model.js';
 import { loadBook, createWriter, hasUnsavedNotes } from '../features/notes/repository.js';
@@ -19,7 +17,7 @@ function showFeedback(container, message) {
 
 // ── Main mount ─────────────────────────────────────────────────────────────────
 
-export function mountNotesView(container, { signal = new AbortController().signal } = {}) {
+export function mountNotesView(container, { signal, minimize, frame }) {
   const data = loadBook();
   const selection = { selectedIds: new Set(), selectedWaypoints: [], selectedConnId: null };
 
@@ -30,8 +28,6 @@ export function mountNotesView(container, { signal = new AbortController().signa
   view.innerHTML = `
     <div class="notes-toolbar">
       <div class="notes-pages-bar" id="notes-pages-bar"></div>
-      <div class="notes-toolbar-sep"></div>
-      <span class="notes-toolbar-label">NOTES</span>
       <button class="notes-btn primary" id="notes-new">+ NOUVELLE</button>
       <button class="notes-btn" id="notes-reset-view" title="Réinitialiser la position de la vue">⌖ VUE</button>
       <button class="notes-btn" id="notes-export">SAUVEGARDER TOUT</button>
@@ -246,6 +242,7 @@ export function mountNotesView(container, { signal = new AbortController().signa
     addBtn.title       = 'Nouvelle page';
     addBtn.addEventListener('click', addPage);
     pagesBar.appendChild(addBtn);
+    pagesBar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // ── Page management ────────────────────────────────────────────────────────────
@@ -293,14 +290,12 @@ export function mountNotesView(container, { signal = new AbortController().signa
     // Add a small random offset so stacked notes don't perfectly overlap.
     const note = makeNote({
       x: -page.panX + 20 + Math.random() * 40,
-      y: -page.panY + 60 + Math.random() * 30, // 60px: clears the 40px toolbar
+      y: -page.panY + Math.min(60 + Math.random() * 30, Math.max(8, canvas.clientHeight - 190)),
     });
     page.notes.push(note);
     persist();
     addNote(note);
-    setTimeout(() => {
-      world.querySelector(`[data-id="${note.id}"] .note-textarea`)?.focus();
-    }, 50);
+    world.querySelector(`[data-id="${note.id}"] .note-textarea`)?.focus();
   });
 
   view.querySelector('#notes-reset-view').addEventListener('click', () => {
@@ -407,130 +402,130 @@ export function mountNotesView(container, { signal = new AbortController().signa
     helpVisible = true;
   }
 
-  const component = {
-    id: 'notes',
-    handleKeydown(e) {
-      const inTextarea = document.activeElement?.tagName === 'TEXTAREA';
+  function handleKeydown(e) {
+    const inTextarea = document.activeElement?.tagName === 'TEXTAREA';
 
-      if (e.key === 'Escape') {
-        closeContextMenu();
-        if (connectMode) { connectMode = false; updateConnectModeIndicator(); return true; }
-        if (selection.selectedConnId) { e.preventDefault(); deselectConnection(); return true; }
-        if (selection.selectedIds.size > 0) { e.preventDefault(); clearSelection(); return true; }
-        if (helpVisible) { toggleHelp(); return true; }
-        if (inTextarea) { e.preventDefault(); document.activeElement.blur(); return true; }
+    if (e.key === 'Escape') {
+      closeContextMenu();
+      if (connectMode) { connectMode = false; updateConnectModeIndicator(); return true; }
+      if (selection.selectedConnId) { e.preventDefault(); deselectConnection(); return true; }
+      if (selection.selectedIds.size > 0) { e.preventDefault(); clearSelection(); return true; }
+      if (helpVisible) { toggleHelp(); return true; }
+      if (inTextarea) { e.preventDefault(); frame.focus(); return true; }
+      e.preventDefault();
+      soundManager.playBack();
+      minimize();
+      return true;
+    }
+
+    if (!inTextarea) {
+      if (e.key === '?' || e.key === 'F1') {
         e.preventDefault();
-        soundManager.playBack();
-        router.pop();
+        toggleHelp();
         return true;
       }
-
-      if (!inTextarea) {
-        if (e.key === '?' || e.key === 'F1') {
+      if (!e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        connectMode = !connectMode;
+        soundManager.playToggle(connectMode);
+        updateConnectModeIndicator();
+        return true;
+      }
+      // Ctrl+C — copy selected notes (+ internal connections)
+      if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
+        if (selection.selectedIds.size > 0) {
           e.preventDefault();
-          toggleHelp();
+          const page = activePage();
+          const copiedNotes = page.notes.filter(n => selection.selectedIds.has(n.id)).map(n => ({ ...n, blocks: n.blocks.map(b => ({ ...b })) }));
+          const copiedConns = page.connections
+            .filter(c => selection.selectedIds.has(c.fromId) && selection.selectedIds.has(c.toId))
+            .map(c => ({ ...c, waypoints: c.waypoints.map(wp => ({ ...wp })) }));
+          clipboard = { notes: copiedNotes, connections: copiedConns };
+          soundManager.playConfirm();
+          showFeedback(view, `${copiedNotes.length} note(s) copiée(s)`);
           return true;
-        }
-        if (!e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') {
-          e.preventDefault();
-          connectMode = !connectMode;
-          soundManager.playToggle(connectMode);
-          updateConnectModeIndicator();
-          return true;
-        }
-        // Ctrl+C — copy selected notes (+ internal connections)
-        if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
-          if (selection.selectedIds.size > 0) {
-            e.preventDefault();
-            const page = activePage();
-            const copiedNotes = page.notes.filter(n => selection.selectedIds.has(n.id)).map(n => ({ ...n, blocks: n.blocks.map(b => ({ ...b })) }));
-            const copiedConns = page.connections
-              .filter(c => selection.selectedIds.has(c.fromId) && selection.selectedIds.has(c.toId))
-              .map(c => ({ ...c, waypoints: c.waypoints.map(wp => ({ ...wp })) }));
-            clipboard = { notes: copiedNotes, connections: copiedConns };
-            soundManager.playConfirm();
-            showFeedback(view, `${copiedNotes.length} note(s) copiée(s)`);
-            return true;
-          }
-        }
-        // Ctrl+V — paste
-        if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
-          if (clipboard && clipboard.notes.length > 0) {
-            e.preventDefault();
-            const page = activePage();
-            const idMap = new Map(); // old id → new id
-            const offset = 30;
-            const newNotes = clipboard.notes.map(n => {
-              const newId = crypto.randomUUID();
-              idMap.set(n.id, newId);
-              return { ...structuredClone(n), id: newId, x: n.x + offset, y: n.y + offset };
-            });
-            const newConns = clipboard.connections.map(c => ({
-              ...c,
-              id: crypto.randomUUID(),
-              fromId: idMap.get(c.fromId),
-              toId: idMap.get(c.toId),
-              waypoints: c.waypoints.map(wp => ({ x: wp.x + offset, y: wp.y + offset })),
-            })).filter(c => c.fromId && c.toId);
-            page.notes.push(...newNotes);
-            page.connections.push(...newConns);
-            // Select pasted notes
-            selection.selectedIds = new Set(newNotes.map(n => n.id));
-            persist();
-            newNotes.forEach(addNote);
-            renderConnections();
-            updateSelectionVisuals();
-            soundManager.playConfirm();
-            showFeedback(view, `${newNotes.length} note(s) collée(s)`);
-            return true;
-          }
-        }
-        if (e.key === 'Delete' || e.key === 'Backspace') {
-          if (selection.selectedWaypoints.length > 0) {
-            e.preventDefault();
-            const page = activePage();
-            // Remove waypoints in reverse index order to keep indices valid
-            const byConn = new Map();
-            selection.selectedWaypoints.forEach(({ connId, wpIdx }) => {
-              if (!byConn.has(connId)) byConn.set(connId, []);
-              byConn.get(connId).push(wpIdx);
-            });
-            byConn.forEach((indices, connId) => {
-              const conn = page.connections.find(c => c.id === connId);
-              if (!conn) return;
-              indices.sort((a, b) => b - a).forEach(i => conn.waypoints.splice(i, 1));
-            });
-            selection.selectedWaypoints = [];
-            soundManager.playBack();
-            persist();
-            renderConnections();
-            return true;
-          }
-          if (selection.selectedConnId) {
-            e.preventDefault();
-            const page = activePage();
-            page.connections = page.connections.filter(c => c.id !== selection.selectedConnId);
-            selection.selectedConnId = null;
-            soundManager.playBack();
-            persist();
-            renderConnections();
-            return true;
-          }
-          if (selection.selectedIds.size > 0) {
-            e.preventDefault();
-            deleteSelected();
-            return true;
-          }
         }
       }
-      return false;
-    },
-    focus() {},
-  };
+      // Ctrl+V — paste
+      if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
+        if (clipboard && clipboard.notes.length > 0) {
+          e.preventDefault();
+          const page = activePage();
+          const idMap = new Map(); // old id → new id
+          const offset = 30;
+          const newNotes = clipboard.notes.map(n => {
+            const newId = crypto.randomUUID();
+            idMap.set(n.id, newId);
+            return { ...structuredClone(n), id: newId, x: n.x + offset, y: n.y + offset };
+          });
+          const newConns = clipboard.connections.map(c => ({
+            ...c,
+            id: crypto.randomUUID(),
+            fromId: idMap.get(c.fromId),
+            toId: idMap.get(c.toId),
+            waypoints: c.waypoints.map(wp => ({ x: wp.x + offset, y: wp.y + offset })),
+          })).filter(c => c.fromId && c.toId);
+          page.notes.push(...newNotes);
+          page.connections.push(...newConns);
+          // Select pasted notes
+          selection.selectedIds = new Set(newNotes.map(n => n.id));
+          persist();
+          newNotes.forEach(addNote);
+          renderConnections();
+          updateSelectionVisuals();
+          soundManager.playConfirm();
+          showFeedback(view, `${newNotes.length} note(s) collée(s)`);
+          return true;
+        }
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selection.selectedWaypoints.length > 0) {
+          e.preventDefault();
+          const page = activePage();
+          // Remove waypoints in reverse index order to keep indices valid
+          const byConn = new Map();
+          selection.selectedWaypoints.forEach(({ connId, wpIdx }) => {
+            if (!byConn.has(connId)) byConn.set(connId, []);
+            byConn.get(connId).push(wpIdx);
+          });
+          byConn.forEach((indices, connId) => {
+            const conn = page.connections.find(c => c.id === connId);
+            if (!conn) return;
+            indices.sort((a, b) => b - a).forEach(i => conn.waypoints.splice(i, 1));
+          });
+          selection.selectedWaypoints = [];
+          soundManager.playBack();
+          persist();
+          renderConnections();
+          return true;
+        }
+        if (selection.selectedConnId) {
+          e.preventDefault();
+          const page = activePage();
+          page.connections = page.connections.filter(c => c.id !== selection.selectedConnId);
+          selection.selectedConnId = null;
+          soundManager.playBack();
+          persist();
+          renderConnections();
+          return true;
+        }
+        if (selection.selectedIds.size > 0) {
+          e.preventDefault();
+          deleteSelected();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
-  focusManager.claim(component);
+  frame.addEventListener('keydown', handleKeydown, { signal });
 
   // ── Initial render ─────────────────────────────────────────────────────────────
 
   renderPage();
+  return () => {
+    closeContextMenu();
+    writer.finish();
+  };
 }
