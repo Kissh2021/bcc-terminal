@@ -756,3 +756,11 @@
 .notes-loader-status.done {
   color: var(--color-accent);
 }
+
+.notes-warning {
+  position: absolute;
+  top: 44px;
+  left: 12px;
+  z-index: 101;
+  background: var(--color-bg-surface);
+}

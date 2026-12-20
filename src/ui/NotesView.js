@@ -1,511 +1,12 @@
-import { storage } from '../utils/storage.js';
 import { focusManager } from '../core/focusManager.js';
 import { router } from '../core/router.js';
 import { soundManager } from '../core/soundManager.js';
-import { showNotesLoader, updateNotesLoader, hideNotesLoader } from './NotesLoader.js';
-import { save } from '@tauri-apps/plugin-dialog';
-
-// ── Storage ────────────────────────────────────────────────────────────────────
-
-const DATA_KEY   = 'notes-data';
-const LEGACY_KEY = 'notes'; // migrated on first load
-
-function loadData() {
-  // One-time migration from old flat notes array
-  const legacy = storage.get(LEGACY_KEY, null);
-  if (legacy !== null) {
-    const page = makePage('PAGE 1', { notes: Array.isArray(legacy) ? legacy : [] });
-    const data = { activePageId: page.id, pages: [page] };
-    storage.set(DATA_KEY, data);
-    storage.remove(LEGACY_KEY);
-    return data;
-  }
-  const saved = storage.get(DATA_KEY, null);
-  if (saved) {
-    // Migrate pages that have never been panned (panX/panY === 0 or missing)
-    // so they get centred on first render instead of showing the origin at top-left.
-    saved.pages.forEach(p => {
-      if (p.panX == null || (p.panX === 0 && p.panY === 0)) {
-        p.panX = null;
-        p.panY = null;
-      }
-      p.connections = p.connections ?? [];
-      // Migrate notes from content string → blocks
-      p.notes.forEach(n => migrateNoteBlocks(n));
-    });
-    return saved;
-  }
-  const page = makePage('PAGE 1');
-  return { activePageId: page.id, pages: [page] };
-}
-
-function saveData(data) {
-  storage.set(DATA_KEY, data);
-}
-
-// ── Factories ──────────────────────────────────────────────────────────────────
-
-function makePage(name, overrides = {}) {
-  return { id: crypto.randomUUID(), name, notes: [], connections: [], panX: null, panY: null, ...overrides };
-}
-
-function makeConnection(fromId, toId) {
-  return { id: crypto.randomUUID(), fromId, toId, color: null, waypoints: [] };
-}
-
-function makeNote(overrides = {}) {
-  return {
-    id: crypto.randomUUID(),
-    blocks: [{ type: 'text', value: '' }],
-    x: 60 + Math.random() * 120,
-    y: 60 + Math.random() * 80,
-    w: 240,
-    h: 180,
-    createdAt: new Date().toISOString(),
-    ...overrides,
-  };
-}
-
-// ── Block migration & helpers ─────────────────────────────────────────────────
-
-function migrateNoteBlocks(note) {
-  if (!note.blocks) {
-    note.blocks = [{ type: 'text', value: note.content || '' }];
-    delete note.content;
-  }
-}
-
-function mergeAdjacentTextBlocks(blocks) {
-  for (let i = blocks.length - 1; i > 0; i--) {
-    if (blocks[i].type === 'text' && blocks[i - 1].type === 'text') {
-      blocks[i - 1].value += (blocks[i - 1].value && blocks[i].value ? '\n' : '') + blocks[i].value;
-      blocks.splice(i, 1);
-    }
-  }
-}
-
-function readImageFile(file) {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => resolve({ dataUrl: e.target.result, width: img.naturalWidth, height: img.naturalHeight });
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-// ── Export / Import ────────────────────────────────────────────────────────────
-
-const MIN_LOADER_MS = 800;
-
-function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
-
-async function exportNotes(notes) {
-  const defaultName = `bcc-notes-${new Date().toISOString().slice(0, 10)}.bccnotes`;
-
-  let filePath;
-  try {
-    // Tauri save dialog — ask where to save
-    filePath = await save({
-      defaultPath: defaultName,
-      filters: [{ name: 'BCC Notes', extensions: ['bccnotes'] }],
-    });
-  } catch (err) {
-    console.error('[export] dialog error:', err);
-    return null;
-  }
-  if (!filePath) return null; // user cancelled
-
-  showNotesLoader('EXPORT EN COURS…');
-  updateNotesLoader(`${notes.length} NOTE${notes.length > 1 ? 'S' : ''}…`);
-
-  try {
-    const json = JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), notes }, null, 2);
-
-    // Write file via Tauri fs + enforce minimum loader time
-    const { writeTextFile } = await import('@tauri-apps/plugin-fs');
-    await Promise.all([writeTextFile(filePath, json), delay(MIN_LOADER_MS)]);
-
-    updateNotesLoader('EXPORT TERMINÉ');
-    hideNotesLoader();
-    return filePath;
-  } catch (err) {
-    console.error('[export] write error:', err);
-    hideNotesLoader();
-    return null;
-  }
-}
-
-function importNotes(onSuccess, onError) {
-  const input   = document.createElement('input');
-  input.type    = 'file';
-  input.accept  = '.json,.bccnotes';
-  input.addEventListener('change', () => {
-    const file = input.files[0];
-    if (!file) return;
-
-    showNotesLoader('IMPORT EN COURS…');
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      try {
-        const parsed = JSON.parse(e.target.result);
-        const notes  = Array.isArray(parsed) ? parsed : (parsed.notes ?? null);
-        if (!Array.isArray(notes)) throw new Error('Format invalide');
-        // Migrate v1 notes (content string → blocks)
-        notes.forEach(n => migrateNoteBlocks(n));
-        const valid = notes.filter(n => n && typeof n.id === 'string');
-        updateNotesLoader(`${valid.length} NOTE${valid.length > 1 ? 'S' : ''} TROUVÉE${valid.length > 1 ? 'S' : ''}…`);
-        await delay(MIN_LOADER_MS);
-        updateNotesLoader('IMPORT TERMINÉ');
-        hideNotesLoader();
-        onSuccess(valid);
-      } catch (err) {
-        hideNotesLoader();
-        onError(err.message);
-      }
-    };
-    reader.readAsText(file);
-  });
-  input.click();
-}
-
-// ── Connection colors ─────────────────────────────────────────────────────────
-
-const CONN_COLORS = {
-  default: null,       // uses CSS var --color-accent
-  red:     '#ff4444',
-  amber:   '#ffaa00',
-  blue:    '#4488ff',
-  dim:     null,       // uses CSS var --color-text-dim
-};
-
-function resolveConnColor(color) {
-  if (!color || color === 'default') return 'var(--color-accent)';
-  if (color === 'dim') return 'var(--color-text-dim)';
-  return CONN_COLORS[color] || 'var(--color-accent)';
-}
-
-// ── Z-index ────────────────────────────────────────────────────────────────────
-
-let topZ = 10;
-function bringToFront(el) { el.style.zIndex = ++topZ; }
-
-// ── Drag (unclamped — infinite canvas, supports multi-selection drag) ─────────
-// getSelection(noteId) → [{noteData, noteEl}] for all notes to move together.
-
-function makeDraggable(noteEl, noteData, onUpdate, getSelection, { onDragMove, onConnStart } = {}) {
-  const header = noteEl.querySelector('.note-header');
-
-  header.addEventListener('mousedown', (e) => {
-    if (e.target.classList.contains('note-delete')) return;
-    // Shift+drag or connect mode → start connection instead of moving
-    if (e.button === 0 && onConnStart && onConnStart.shouldConnect(e)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      onConnStart(noteData.id, e);
-      return;
-    }
-    e.preventDefault();
-    bringToFront(noteEl);
-
-    const group = getSelection(noteData.id);
-    group.forEach(({ noteEl: el }) => el?.classList.add('dragging'));
-
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const initPos = group.map(({ noteData: nd }) => ({ nd, ix: nd.x, iy: nd.y }));
-
-    function onMove(e) {
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
-      initPos.forEach(({ nd, ix, iy }) => {
-        nd.x = ix + dx;
-        nd.y = iy + dy;
-      });
-      group.forEach(({ noteData: nd, noteEl: el }) => {
-        if (el) { el.style.left = nd.x + 'px'; el.style.top = nd.y + 'px'; }
-      });
-      if (onDragMove) onDragMove();
-    }
-    function onUp() {
-      group.forEach(({ noteEl: el }) => el?.classList.remove('dragging'));
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      onUpdate();
-    }
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  });
-
-  // Touch support
-  header.addEventListener('touchstart', (e) => {
-    if (e.target.classList.contains('note-delete')) return;
-    const t = e.touches[0];
-
-    const group = getSelection(noteData.id);
-    const startX = t.clientX;
-    const startY = t.clientY;
-    const initPos = group.map(({ noteData: nd }) => ({ nd, ix: nd.x, iy: nd.y }));
-
-    function onMove(e) {
-      const t  = e.touches[0];
-      const dx = t.clientX - startX;
-      const dy = t.clientY - startY;
-      initPos.forEach(({ nd, ix, iy }) => { nd.x = ix + dx; nd.y = iy + dy; });
-      group.forEach(({ noteData: nd, noteEl: el }) => {
-        if (el) { el.style.left = nd.x + 'px'; el.style.top = nd.y + 'px'; }
-      });
-      if (onDragMove) onDragMove();
-    }
-    function onEnd() {
-      header.removeEventListener('touchmove', onMove);
-      header.removeEventListener('touchend', onEnd);
-      onUpdate();
-    }
-    header.addEventListener('touchmove', onMove, { passive: true });
-    header.addEventListener('touchend', onEnd);
-  }, { passive: true });
-}
-
-// ── Resize watcher ─────────────────────────────────────────────────────────────
-
-function watchResize(noteEl, noteData, onUpdate, onDragMove) {
-  noteEl.addEventListener('mouseup', () => {
-    const w = noteEl.offsetWidth;
-    const h = noteEl.offsetHeight;
-    if (w > 0 && h > 0 && (w !== noteData.w || h !== noteData.h)) {
-      noteData.w = w;
-      noteData.h = h;
-      onUpdate();
-      if (onDragMove) onDragMove();
-    }
-  });
-}
-
-// ── Rect overlap ───────────────────────────────────────────────────────────────
-
-function rectsOverlap(sel, note) {
-  return (
-    sel.x < note.x + note.w &&
-    sel.x + sel.w > note.x &&
-    sel.y < note.y + note.h &&
-    sel.y + sel.h > note.y
-  );
-}
-
-// ── Note element ───────────────────────────────────────────────────────────────
-
-function createNoteEl(noteData, onUpdate, onDelete, getSelection, dragOpts = {}) {
-  const el = document.createElement('div');
-  el.className    = 'note';
-  el.style.left   = noteData.x + 'px';
-  el.style.top    = noteData.y + 'px';
-  el.style.width  = noteData.w + 'px';
-  el.style.height = noteData.h + 'px';
-  el.dataset.id   = noteData.id;
-
-  el.innerHTML = `
-    <div class="note-header">
-      <span class="note-drag-dots">· · · · �� · · ·</span>
-      <button class="note-add-image" title="Ajouter une image">IMG</button>
-      <button class="note-delete" title="Supprimer">✕</button>
-    </div>
-    <div class="note-body"></div>
-  `;
-
-  const body = el.querySelector('.note-body');
-  let saveTimer = null;
-  const debouncedSave = () => { clearTimeout(saveTimer); saveTimer = setTimeout(onUpdate, 300); };
-
-  function autoResize(ta) {
-    ta.style.height = '0';
-    ta.style.height = ta.scrollHeight + 'px';
-  }
-
-  function insertImage(dataUrl, width, height, afterIdx) {
-    const maxW = noteData.w - 20;
-    let w = width, h = height;
-    if (w > maxW) { h = h * (maxW / w); w = maxW; }
-    const imgBlock = { type: 'image', dataUrl, width: Math.round(w), height: Math.round(h) };
-    const newText  = { type: 'text', value: '' };
-    noteData.blocks.splice(afterIdx + 1, 0, imgBlock, newText);
-    onUpdate();
-    renderBlocks();
-    const newTa = body.querySelector(`[data-block-idx="${afterIdx + 2}"]`);
-    if (newTa) newTa.focus();
-  }
-
-  function renderBlocks() {
-    body.innerHTML = '';
-    const singleText = noteData.blocks.length === 1 && noteData.blocks[0].type === 'text';
-
-    noteData.blocks.forEach((block, idx) => {
-      if (block.type === 'text') {
-        const ta = document.createElement('textarea');
-        ta.className = 'note-textarea';
-        ta.placeholder = idx === 0 ? 'Note…' : '';
-        ta.spellcheck = false;
-        ta.value = block.value;
-        ta.dataset.blockIdx = idx;
-
-        if (singleText) {
-          ta.style.flex = '1';
-        }
-
-        ta.addEventListener('input', () => {
-          block.value = ta.value;
-          if (!singleText) autoResize(ta);
-          debouncedSave();
-        });
-
-        // Paste image from clipboard
-        ta.addEventListener('paste', (e) => {
-          const items = e.clipboardData?.items;
-          if (!items) return;
-          for (const item of items) {
-            if (item.type.startsWith('image/')) {
-              e.preventDefault();
-              readImageFile(item.getAsFile()).then(({ dataUrl, width, height }) => {
-                insertImage(dataUrl, width, height, idx);
-              });
-              return;
-            }
-          }
-        });
-
-        body.appendChild(ta);
-        if (!singleText) requestAnimationFrame(() => autoResize(ta));
-
-      } else if (block.type === 'image') {
-        const wrapper = document.createElement('div');
-        wrapper.className = 'note-image-block';
-        wrapper.dataset.blockIdx = idx;
-
-        // Action buttons (visible on hover)
-        const actions = document.createElement('div');
-        actions.className = 'note-image-actions';
-
-        if (idx > 0) {
-          const up = document.createElement('button');
-          up.className = 'note-image-action-btn';
-          up.textContent = '↑';
-          up.title = 'Monter';
-          up.addEventListener('click', (e) => {
-            e.stopPropagation();
-            [noteData.blocks[idx - 1], noteData.blocks[idx]] = [noteData.blocks[idx], noteData.blocks[idx - 1]];
-            onUpdate(); renderBlocks();
-          });
-          actions.appendChild(up);
-        }
-
-        if (idx < noteData.blocks.length - 1) {
-          const down = document.createElement('button');
-          down.className = 'note-image-action-btn';
-          down.textContent = '↓';
-          down.title = 'Descendre';
-          down.addEventListener('click', (e) => {
-            e.stopPropagation();
-            [noteData.blocks[idx], noteData.blocks[idx + 1]] = [noteData.blocks[idx + 1], noteData.blocks[idx]];
-            onUpdate(); renderBlocks();
-          });
-          actions.appendChild(down);
-        }
-
-        const del = document.createElement('button');
-        del.className = 'note-image-action-btn danger';
-        del.textContent = '✕';
-        del.title = 'Supprimer l\'image';
-        del.addEventListener('click', (e) => {
-          e.stopPropagation();
-          noteData.blocks.splice(idx, 1);
-          mergeAdjacentTextBlocks(noteData.blocks);
-          if (noteData.blocks.length === 0) noteData.blocks.push({ type: 'text', value: '' });
-          onUpdate(); renderBlocks();
-        });
-        actions.appendChild(del);
-        wrapper.appendChild(actions);
-
-        // Image with resize handle
-        const imgWrap = document.createElement('div');
-        imgWrap.className = 'note-image-wrap';
-
-        const img = document.createElement('img');
-        img.src = block.dataUrl;
-        img.style.width  = block.width + 'px';
-        img.style.height = block.height + 'px';
-        img.draggable = false;
-        imgWrap.appendChild(img);
-
-        const handle = document.createElement('div');
-        handle.className = 'note-image-resize-handle';
-        imgWrap.appendChild(handle);
-
-        handle.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const startX = e.clientX;
-          const startW = block.width;
-          const ratio  = block.height / block.width;
-          function onMove(ev) {
-            const newW = Math.max(50, startW + (ev.clientX - startX));
-            block.width  = Math.round(newW);
-            block.height = Math.round(newW * ratio);
-            img.style.width  = block.width + 'px';
-            img.style.height = block.height + 'px';
-          }
-          function onUp() {
-            document.removeEventListener('mousemove', onMove);
-            document.removeEventListener('mouseup', onUp);
-            onUpdate();
-          }
-          document.addEventListener('mousemove', onMove);
-          document.addEventListener('mouseup', onUp);
-        });
-
-        wrapper.appendChild(imgWrap);
-        body.appendChild(wrapper);
-      }
-    });
-  }
-
-  // Image add button (file picker)
-  el.querySelector('.note-add-image').addEventListener('click', (e) => {
-    e.stopPropagation();
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.addEventListener('change', () => {
-      const file = input.files[0];
-      if (!file) return;
-      readImageFile(file).then(({ dataUrl, width, height }) => {
-        // Insert before last block position (so text follows)
-        const insertIdx = noteData.blocks.length - 1;
-        insertImage(dataUrl, width, height, insertIdx);
-      });
-    });
-    input.click();
-  });
-
-  el.addEventListener('mousedown', () => bringToFront(el));
-
-  el.querySelector('.note-delete').addEventListener('click', (e) => {
-    e.stopPropagation();
-    soundManager.playBack();
-    el.style.transition = 'opacity 0.15s ease';
-    el.style.opacity    = '0';
-    setTimeout(() => { el.remove(); onDelete(noteData.id); }, 150);
-  });
-
-  renderBlocks();
-  makeDraggable(el, noteData, onUpdate, getSelection, dragOpts);
-  watchResize(el, noteData, onUpdate, dragOpts.onDragMove);
-  return el;
-}
-
-// ── Feedback toast ─────────────────────────────────────────────────────────────
+import { makePage, makeNote } from '../features/notes/model.js';
+import { loadBook, createWriter, hasUnsavedNotes } from '../features/notes/repository.js';
+import { exportNotes, importNotes } from '../features/notes/files.js';
+import { createNoteEl, bringToFront } from '../features/notes/Note.js';
+import { createConnections } from '../features/notes/connections.js';
+import { bindCanvas } from '../features/notes/canvas.js';
 
 function showFeedback(container, message) {
   container.querySelector('.notes-feedback')?.remove();
@@ -518,9 +19,9 @@ function showFeedback(container, message) {
 
 // ── Main mount ─────────────────────────────────────────────────────────────────
 
-export function mountNotesView(container) {
-  let data        = loadData();
-  let selectedIds = new Set();
+export function mountNotesView(container, { signal = new AbortController().signal } = {}) {
+  const data = loadBook();
+  const selection = { selectedIds: new Set(), selectedWaypoints: [], selectedConnId: null };
 
   // ── DOM ────────────────────────────────────────────────────────────────────────
 
@@ -533,7 +34,7 @@ export function mountNotesView(container) {
       <span class="notes-toolbar-label">NOTES</span>
       <button class="notes-btn primary" id="notes-new">+ NOUVELLE</button>
       <button class="notes-btn" id="notes-reset-view" title="Réinitialiser la position de la vue">⌖ VUE</button>
-      <button class="notes-btn" id="notes-export">EXPORTER TOUT</button>
+      <button class="notes-btn" id="notes-export">SAUVEGARDER TOUT</button>
       <button class="notes-btn" id="notes-import">IMPORTER</button>
       <button class="notes-btn" id="notes-help-btn">? AIDE</button>
       <span class="notes-sel-bar" id="notes-sel-bar">
@@ -576,9 +77,9 @@ export function mountNotesView(container) {
 
   function updateSelectionVisuals() {
     world.querySelectorAll('.note').forEach(el => {
-      el.classList.toggle('selected', selectedIds.has(el.dataset.id));
+      el.classList.toggle('selected', selection.selectedIds.has(el.dataset.id));
     });
-    const count = selectedIds.size;
+    const count = selection.selectedIds.size;
     if (count > 0) {
       selInfo.textContent = `${count} SÉLECTIONNÉE${count > 1 ? 'S' : ''}`;
       selBar.classList.add('active');
@@ -588,8 +89,8 @@ export function mountNotesView(container) {
   }
 
   function clearSelection() {
-    selectedIds = new Set();
-    selectedWaypoints = [];
+    selection.selectedIds = new Set();
+    selection.selectedWaypoints = [];
     updateSelectionVisuals();
     renderConnections();
   }
@@ -601,9 +102,25 @@ export function mountNotesView(container) {
     countEl.textContent = n + ' NOTE' + (n !== 1 ? 'S' : '');
   }
 
+
+  const warning = document.createElement('button');
+  warning.className = 'notes-warning notes-btn danger';
+  warning.textContent = 'NON ENREGISTRÉ — Réessayer ou exporter avant fermeture';
+  warning.hidden = !hasUnsavedNotes();
+  view.appendChild(warning);
+  const writer = createWriter(data, ok => { warning.hidden = ok; });
+  warning.onclick = writer.flush;
+  window.addEventListener('pagehide', writer.finish, { signal });
+  window.addEventListener('beforeunload', event => {
+    writer.finish();
+    if (hasUnsavedNotes()) event.preventDefault();
+  }, { signal });
+  signal.addEventListener('abort', writer.finish, { once: true });
+
   function persist() {
-    saveData(data);
+    if (signal.aborted) return false;
     updateCount();
+    return writer.flush();
   }
 
   // ── Canvas rendering ───────────────────────────────────────────────────────────
@@ -613,7 +130,7 @@ export function mountNotesView(container) {
   // Otherwise → return just the one note (single drag).
   function getSelection(noteId) {
     const page = activePage();
-    const ids  = selectedIds.has(noteId) ? [...selectedIds] : [noteId];
+    const ids  = selection.selectedIds.has(noteId) ? [...selection.selectedIds] : [noteId];
     return ids.map(id => ({
       noteData: page.notes.find(n => n.id === id),
       noteEl:   world.querySelector(`[data-id="${id}"]`),
@@ -622,344 +139,12 @@ export function mountNotesView(container) {
 
   // ── Connection state ────────────────────────────────────────────────────────
 
-  let svgEl = null;
-  let connPathMap = new Map();       // connId → { visible, hit, waypoints: [circle] }
-  let selectedConnId = null;
-  let selectedWaypoints = [];        // [{connId, wpIdx}]
   let connectMode = false;
   let clipboard = null;              // {notes, connections} for Ctrl+C/V
 
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-
-  function createSvgLayer() {
-    svgEl = document.createElementNS(SVG_NS, 'svg');
-    svgEl.classList.add('connections-svg');
-    svgEl.setAttribute('width', '100%');
-    svgEl.setAttribute('height', '100%');
-    svgEl.style.cssText = 'position:absolute;top:0;left:0;overflow:visible;pointer-events:none;';
-    // Glow filter
-    const defs = document.createElementNS(SVG_NS, 'defs');
-    defs.innerHTML = `<filter id="conn-glow"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
-    svgEl.appendChild(defs);
-    return svgEl;
-  }
-
-  function buildPathD(conn, page) {
-    const from = page.notes.find(n => n.id === conn.fromId);
-    const to   = page.notes.find(n => n.id === conn.toId);
-    if (!from || !to) return null;
-    const pts = [
-      { x: from.x + from.w / 2, y: from.y + from.h / 2 },
-      ...conn.waypoints,
-      { x: to.x + to.w / 2, y: to.y + to.h / 2 },
-    ];
-    return 'M ' + pts.map(p => `${p.x},${p.y}`).join(' L ');
-  }
-
-  function renderConnections() {
-    if (!svgEl) return;
-    // Remove old paths
-    connPathMap.forEach(({ visible, hit, wpCircles }) => {
-      visible.remove();
-      hit.remove();
-      wpCircles.forEach(c => c.remove());
-    });
-    connPathMap.clear();
-
-    const page = activePage();
-    page.connections.forEach(conn => {
-      const d = buildPathD(conn, page);
-      if (!d) return;
-      const color = resolveConnColor(conn.color);
-
-      // Visible path
-      const vis = document.createElementNS(SVG_NS, 'path');
-      vis.setAttribute('d', d);
-      vis.setAttribute('stroke', color);
-      vis.setAttribute('stroke-width', '1.5');
-      vis.setAttribute('fill', 'none');
-      vis.setAttribute('filter', 'url(#conn-glow)');
-      vis.setAttribute('opacity', '0.7');
-      vis.dataset.connId = conn.id;
-      if (conn.id === selectedConnId) {
-        vis.setAttribute('stroke-width', '2.5');
-        vis.setAttribute('opacity', '1');
-      }
-      svgEl.appendChild(vis);
-
-      // Invisible hit area
-      const hit = document.createElementNS(SVG_NS, 'path');
-      hit.setAttribute('d', d);
-      hit.setAttribute('stroke', 'transparent');
-      hit.setAttribute('stroke-width', '14');
-      hit.setAttribute('fill', 'none');
-      hit.setAttribute('opacity', '0');
-      hit.style.pointerEvents = 'stroke';
-      hit.style.cursor = 'pointer';
-      hit.dataset.connId = conn.id;
-      svgEl.appendChild(hit);
-
-      // Event handlers on hit area
-      hit.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); showConnContextMenu(conn, e); });
-      hit.addEventListener('dblclick', (e) => { e.stopPropagation(); addWaypoint(conn, e); });
-      hit.addEventListener('click', (e) => { e.stopPropagation(); selectConnection(conn.id); });
-
-      // Waypoint circles
-      const wpCircles = conn.waypoints.map((wp, idx) => {
-        const isSelected = selectedWaypoints.some(sw => sw.connId === conn.id && sw.wpIdx === idx);
-        const circle = document.createElementNS(SVG_NS, 'circle');
-        circle.setAttribute('cx', wp.x);
-        circle.setAttribute('cy', wp.y);
-        circle.setAttribute('r', isSelected ? '7' : '5');
-        circle.setAttribute('fill', isSelected ? 'var(--color-accent)' : 'var(--color-bg-surface)');
-        circle.setAttribute('stroke', color);
-        circle.setAttribute('stroke-width', isSelected ? '2' : '1.5');
-        circle.setAttribute('filter', 'url(#conn-glow)');
-        circle.style.pointerEvents = 'auto';
-        circle.style.cursor = 'grab';
-        svgEl.appendChild(circle);
-
-        circle.addEventListener('mousedown', (e) => {
-          if (e.button === 2) return; // let context menu through
-          e.preventDefault();
-          e.stopPropagation();
-          startWaypointDrag(conn, idx, wp, e);
-        });
-        circle.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          showWaypointContextMenu(conn, idx, e);
-        });
-
-        return circle;
-      });
-
-      connPathMap.set(conn.id, { visible: vis, hit, wpCircles });
-    });
-  }
-
-  function updateConnectionPaths() {
-    const page = activePage();
-    page.connections.forEach(conn => {
-      const entry = connPathMap.get(conn.id);
-      if (!entry) return;
-      const d = buildPathD(conn, page);
-      if (!d) return;
-      entry.visible.setAttribute('d', d);
-      entry.hit.setAttribute('d', d);
-      // Update waypoint positions
-      conn.waypoints.forEach((wp, i) => {
-        if (entry.wpCircles[i]) {
-          entry.wpCircles[i].setAttribute('cx', wp.x);
-          entry.wpCircles[i].setAttribute('cy', wp.y);
-        }
-      });
-    });
-  }
-
-  function selectConnection(connId) {
-    selectedConnId = connId === selectedConnId ? null : connId;
-    renderConnections();
-  }
-
-  function deselectConnection() {
-    if (selectedConnId) { selectedConnId = null; renderConnections(); }
-  }
-
-  // ── Connection creation (Shift+drag from note header) ─────────────────────
-
-  function startConnectionDraw(fromId, e) {
-    const page = activePage();
-    const fromNote = page.notes.find(n => n.id === fromId);
-    if (!fromNote) return;
-
-    const canvasRect = canvas.getBoundingClientRect();
-    const fx = fromNote.x + fromNote.w / 2;
-    const fy = fromNote.y + fromNote.h / 2;
-
-    const tempLine = document.createElementNS(SVG_NS, 'line');
-    tempLine.setAttribute('x1', fx);
-    tempLine.setAttribute('y1', fy);
-    tempLine.setAttribute('x2', fx);
-    tempLine.setAttribute('y2', fy);
-    tempLine.setAttribute('stroke', 'var(--color-accent)');
-    tempLine.setAttribute('stroke-width', '1.5');
-    tempLine.setAttribute('stroke-dasharray', '6,4');
-    tempLine.setAttribute('opacity', '0.6');
-    tempLine.setAttribute('filter', 'url(#conn-glow)');
-    tempLine.style.pointerEvents = 'none';
-    svgEl.appendChild(tempLine);
-
-    function onMove(ev) {
-      const wx = ev.clientX - canvasRect.left - page.panX;
-      const wy = ev.clientY - canvasRect.top - page.panY;
-      tempLine.setAttribute('x2', wx);
-      tempLine.setAttribute('y2', wy);
-    }
-    function onUp(ev) {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      tempLine.remove();
-
-      // Find target note under cursor
-      const elUnder = document.elementFromPoint(ev.clientX, ev.clientY);
-      const noteEl = elUnder?.closest?.('.note');
-      const toId = noteEl?.dataset?.id;
-
-      if (toId && toId !== fromId) {
-        // Check no duplicate
-        const exists = page.connections.some(c =>
-          (c.fromId === fromId && c.toId === toId) || (c.fromId === toId && c.toId === fromId)
-        );
-        if (!exists) {
-          page.connections.push(makeConnection(fromId, toId));
-          soundManager.playConfirm();
-          persist();
-          renderConnections();
-          return;
-        }
-      }
-      soundManager.playBack();
-    }
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  }
-
-  // ── Waypoints ─────────────────────────────────────────────────────────────
-
-  function addWaypoint(conn, e) {
-    const page = activePage();
-    const canvasRect = canvas.getBoundingClientRect();
-    const wx = e.clientX - canvasRect.left - page.panX;
-    const wy = e.clientY - canvasRect.top  - page.panY;
-
-    // Find which segment is closest to insert the waypoint
-    const from = page.notes.find(n => n.id === conn.fromId);
-    const to   = page.notes.find(n => n.id === conn.toId);
-    if (!from || !to) return;
-
-    const pts = [
-      { x: from.x + from.w / 2, y: from.y + from.h / 2 },
-      ...conn.waypoints,
-      { x: to.x + to.w / 2, y: to.y + to.h / 2 },
-    ];
-
-    let bestIdx = 0, bestDist = Infinity;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const d = distToSegment(wx, wy, pts[i], pts[i + 1]);
-      if (d < bestDist) { bestDist = d; bestIdx = i; }
-    }
-
-    conn.waypoints.splice(bestIdx, 0, { x: wx, y: wy });
-    soundManager.playConfirm();
-    persist();
-    renderConnections();
-  }
-
-  function distToSegment(px, py, a, b) {
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const lenSq = dx * dx + dy * dy;
-    if (lenSq === 0) return Math.hypot(px - a.x, py - a.y);
-    let t = ((px - a.x) * dx + (py - a.y) * dy) / lenSq;
-    t = Math.max(0, Math.min(1, t));
-    return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
-  }
-
-  function startWaypointDrag(conn, wpIdx, wp, e) {
-    const canvasRect = canvas.getBoundingClientRect();
-    const page = activePage();
-
-    function onMove(ev) {
-      wp.x = ev.clientX - canvasRect.left - page.panX;
-      wp.y = ev.clientY - canvasRect.top  - page.panY;
-      updateConnectionPaths();
-    }
-    function onUp() {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      persist();
-    }
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  }
-
-  // ── Context menus ─────────────────────────────────────────────────────────
-
-  let ctxMenu = null;
-
-  function closeContextMenu() {
-    if (ctxMenu) { ctxMenu.remove(); ctxMenu = null; }
-  }
-
-  function showConnContextMenu(conn, e) {
-    closeContextMenu();
-    ctxMenu = document.createElement('div');
-    ctxMenu.className = 'conn-context-menu';
-    ctxMenu.style.left = e.clientX + 'px';
-    ctxMenu.style.top  = e.clientY + 'px';
-    ctxMenu.innerHTML = `
-      <div class="conn-context-item" data-action="delete">SUPPRIMER</div>
-      <div class="conn-context-sep"></div>
-      <div class="conn-color-row">
-        <span class="conn-color-swatch ${!conn.color || conn.color === 'default' ? 'active' : ''}" data-color="default" title="Accent" style="background:var(--color-accent)"></span>
-        <span class="conn-color-swatch ${conn.color === 'red' ? 'active' : ''}" data-color="red" title="Rouge" style="background:#ff4444"></span>
-        <span class="conn-color-swatch ${conn.color === 'amber' ? 'active' : ''}" data-color="amber" title="Ambre" style="background:#ffaa00"></span>
-        <span class="conn-color-swatch ${conn.color === 'blue' ? 'active' : ''}" data-color="blue" title="Bleu" style="background:#4488ff"></span>
-        <span class="conn-color-swatch ${conn.color === 'dim' ? 'active' : ''}" data-color="dim" title="Discret" style="background:var(--color-text-dim)"></span>
-      </div>
-    `;
-    document.body.appendChild(ctxMenu);
-
-    ctxMenu.querySelector('[data-action="delete"]').addEventListener('click', () => {
-      const page = activePage();
-      page.connections = page.connections.filter(c => c.id !== conn.id);
-      if (selectedConnId === conn.id) selectedConnId = null;
-      soundManager.playBack();
-      persist();
-      renderConnections();
-      closeContextMenu();
-    });
-
-    ctxMenu.querySelectorAll('.conn-color-swatch').forEach(sw => {
-      sw.addEventListener('click', () => {
-        const c = sw.dataset.color;
-        conn.color = c === 'default' ? null : c;
-        soundManager.playToggle(true);
-        persist();
-        renderConnections();
-        closeContextMenu();
-      });
-    });
-
-    setTimeout(() => {
-      document.addEventListener('click', closeContextMenu, { once: true });
-    }, 0);
-  }
-
-  function showWaypointContextMenu(conn, wpIdx, e) {
-    closeContextMenu();
-    ctxMenu = document.createElement('div');
-    ctxMenu.className = 'conn-context-menu';
-    ctxMenu.style.left = e.clientX + 'px';
-    ctxMenu.style.top  = e.clientY + 'px';
-    ctxMenu.innerHTML = `<div class="conn-context-item" data-action="delete">SUPPRIMER LE POINT</div>`;
-    document.body.appendChild(ctxMenu);
-
-    ctxMenu.querySelector('[data-action="delete"]').addEventListener('click', () => {
-      conn.waypoints.splice(wpIdx, 1);
-      soundManager.playBack();
-      persist();
-      renderConnections();
-      closeContextMenu();
-    });
-
-    setTimeout(() => {
-      document.addEventListener('click', closeContextMenu, { once: true });
-    }, 0);
-  }
-
-  // ── Connect mode indicator ────────────────────────────────────────────────
-
+  const { createSvgLayer, renderConnections, updateConnectionPaths,
+    startConnectionDraw, closeContextMenu, deselectConnection } =
+    createConnections({ canvas, activePage, persist, selection, signal });
   function updateConnectModeIndicator() {
     const existing = view.querySelector('.connect-mode-indicator');
     if (connectMode && !existing) {
@@ -978,6 +163,7 @@ export function mountNotesView(container) {
   connStart.shouldConnect = (e) => e.shiftKey || connectMode;
 
   const dragOpts = {
+    signal, debouncedSave: writer.schedule,
     onDragMove: () => updateConnectionPaths(),
     onConnStart: connStart,
   };
@@ -990,7 +176,7 @@ export function mountNotesView(container) {
       (id) => {
         page.notes = page.notes.filter(n => n.id !== id);
         page.connections = page.connections.filter(c => c.fromId !== id && c.toId !== id);
-        selectedIds.delete(id);
+        selection.selectedIds.delete(id);
         updateSelectionVisuals();
         persist();
         renderConnections();
@@ -1004,9 +190,9 @@ export function mountNotesView(container) {
 
   function renderPage() {
     world.innerHTML = '';
-    selectedIds     = new Set();
-    selectedConnId  = null;
-    connPathMap.clear();
+    selection.selectedIds     = new Set();
+    selection.selectedConnId  = null;
+    selection.selectedWaypoints = [];
     updateSelectionVisuals();
     // First time this page is displayed: centre the origin in the viewport.
     const page = activePage();
@@ -1096,102 +282,9 @@ export function mountNotesView(container) {
     persist();
   }
 
-  // ── Right-click canvas panning ─────────────────────────────────────────────────
-  // Uses Pointer Events + setPointerCapture so the browser (Vivaldi, Opera…)
-  // cannot intercept the drag for its own gesture/rocker navigation.
 
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
-  canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 1 && e.button !== 2) return;
-    e.preventDefault(); // blocks middle-click auto-scroll and right-click browser gestures
-    canvas.setPointerCapture(e.pointerId); // claim the pointer before browser gestures fire
-
-    const startButton = e.button; // remember which button started the pan
-    const page   = activePage();
-    const startX = e.clientX - page.panX;
-    const startY = e.clientY - page.panY;
-    canvas.classList.add('panning');
-
-    function onMove(e) {
-      page.panX = e.clientX - startX;
-      page.panY = e.clientY - startY;
-      applyPan();
-    }
-    function onUp(e) {
-      if (e.button !== startButton) return; // only stop on the button that started the pan
-      canvas.classList.remove('panning');
-      canvas.removeEventListener('pointermove', onMove);
-      canvas.removeEventListener('pointerup', onUp);
-      persist();
-    }
-    canvas.addEventListener('pointermove', onMove);
-    canvas.addEventListener('pointerup', onUp);
-  });
-
-  // ── Deselect on click on canvas background ────────────────────────────────────
-
-  canvas.addEventListener('pointerdown', (e) => {
-    if (e.button === 0 && e.target === canvas) { clearSelection(); deselectConnection(); closeContextMenu(); }
-  });
-
-  // ── Rubber-band selection (left click on canvas background) ────────────────────
-
-  canvas.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || e.target !== canvas) return;
-    e.preventDefault();
-
-    const page       = activePage();
-    const canvasRect = canvas.getBoundingClientRect();
-    // Convert viewport coords to world coords (subtract pan)
-    const startX = e.clientX - canvasRect.left - page.panX;
-    const startY = e.clientY - canvasRect.top  - page.panY;
-    let hasMoved = false;
-
-    const selEl = document.createElement('div');
-    selEl.className = 'selection-rect';
-    world.appendChild(selEl);
-
-    function onMove(ev) {
-      hasMoved = true;
-      const curX = ev.clientX - canvasRect.left - page.panX;
-      const curY = ev.clientY - canvasRect.top  - page.panY;
-
-      const x = Math.min(startX, curX);
-      const y = Math.min(startY, curY);
-      const w = Math.abs(curX - startX);
-      const h = Math.abs(curY - startY);
-
-      selEl.style.left   = x + 'px';
-      selEl.style.top    = y + 'px';
-      selEl.style.width  = w + 'px';
-      selEl.style.height = h + 'px';
-
-      selectedIds = new Set();
-      page.notes.forEach(note => {
-        if (rectsOverlap({ x, y, w, h }, note)) selectedIds.add(note.id);
-      });
-      // Select waypoints inside rubber-band
-      selectedWaypoints = [];
-      page.connections.forEach(conn => {
-        conn.waypoints.forEach((wp, wpIdx) => {
-          if (wp.x >= x && wp.x <= x + w && wp.y >= y && wp.y <= y + h) {
-            selectedWaypoints.push({ connId: conn.id, wpIdx });
-          }
-        });
-      });
-      updateSelectionVisuals();
-      renderConnections();
-    }
-    function onUp() {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      selEl.remove();
-      if (!hasMoved) clearSelection();
-    }
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  });
+  bindCanvas({ canvas, world, activePage, applyPan, persist, selection, signal,
+    clearSelection, deselectConnection, closeContextMenu, updateSelectionVisuals, renderConnections });
 
   // ── Toolbar: note actions ──────────────────────────────────────────────────────
 
@@ -1225,36 +318,41 @@ export function mountNotesView(container) {
   });
 
   view.querySelector('#notes-export').addEventListener('click', async () => {
-    const notes = activePage().notes;
-    const result = await exportNotes(notes);
-    if (result) showFeedback(view, `${notes.length} note(s) exportée(s)`);
+
+    if (await exportNotes(data)) showFeedback(view, 'Sauvegarde complète exportée');
   });
 
   view.querySelector('#notes-import').addEventListener('click', () => {
-    importNotes(
-      (imported) => {
-        const page       = activePage();
-        const existingIds = new Set(page.notes.map(n => n.id));
-        const newOnes    = imported.filter(n => !existingIds.has(n.id));
-        page.notes.push(...newOnes);
-        persist();
-        newOnes.forEach(addNote);
-        showFeedback(view, `${newOnes.length} note(s) ajoutée(s)`);
-      },
-      (msg) => {
-        soundManager.playError();
-        showFeedback(view, `ERREUR : ${msg}`);
+    importNotes(({ book, notes }) => {
+      if (signal.aborted) return;
+      if (book) {
+        // Keep existing work. Remap page IDs so the same backup can be imported twice.
+        const empty = data.pages.length === 1 && !activePage().notes.length;
+        if (empty) data.pages = [];
+        for (const page of book.pages) {
+          const id = crypto.randomUUID();
+          if (page.id === book.activePageId) data.activePageId = id;
+          data.pages.push({ ...page, id });
+        }
+      } else {
+        const page = activePage();
+        const ids = new Set(page.notes.map(n => n.id));
+        const additions = notes.filter(n => !ids.has(n.id));
+        if (!additions.length) return showFeedback(view, 'Aucune nouvelle note');
+        page.notes = page.notes.concat(additions);
       }
-    );
+      renderPage();
+      if (persist()) showFeedback(view, 'Import enregistré');
+    }, message => showFeedback(view, 'ERREUR — ' + message));
   });
 
   // ── Toolbar: selection actions ─────────────────────────────────────────────────
 
   function deleteSelected() {
-    const count = selectedIds.size;
+    const count = selection.selectedIds.size;
     if (count === 0) return;
     soundManager.playBack();
-    selectedIds.forEach(id => {
+    selection.selectedIds.forEach(id => {
       const el = world.querySelector(`[data-id="${id}"]`);
       if (el) {
         el.style.transition = 'opacity 0.15s ease';
@@ -1263,9 +361,9 @@ export function mountNotesView(container) {
       }
     });
     const page = activePage();
-    page.notes = page.notes.filter(n => !selectedIds.has(n.id));
-    page.connections = page.connections.filter(c => !selectedIds.has(c.fromId) && !selectedIds.has(c.toId));
-    selectedIds = new Set();
+    page.notes = page.notes.filter(n => !selection.selectedIds.has(n.id));
+    page.connections = page.connections.filter(c => !selection.selectedIds.has(c.fromId) && !selection.selectedIds.has(c.toId));
+    selection.selectedIds = new Set();
     persist();
     updateSelectionVisuals();
     renderConnections();
@@ -1275,7 +373,7 @@ export function mountNotesView(container) {
   view.querySelector('#notes-sel-delete').addEventListener('click', deleteSelected);
 
   view.querySelector('#notes-sel-export').addEventListener('click', async () => {
-    const selected = activePage().notes.filter(n => selectedIds.has(n.id));
+    const selected = activePage().notes.filter(n => selection.selectedIds.has(n.id));
     const result = await exportNotes(selected);
     if (result) showFeedback(view, `${selected.length} note(s) exportée(s)`);
   });
@@ -1321,8 +419,8 @@ export function mountNotesView(container) {
       if (e.key === 'Escape') {
         closeContextMenu();
         if (connectMode) { connectMode = false; updateConnectModeIndicator(); return true; }
-        if (selectedConnId) { e.preventDefault(); deselectConnection(); return true; }
-        if (selectedIds.size > 0) { e.preventDefault(); clearSelection(); return true; }
+        if (selection.selectedConnId) { e.preventDefault(); deselectConnection(); return true; }
+        if (selection.selectedIds.size > 0) { e.preventDefault(); clearSelection(); return true; }
         if (helpVisible) { toggleHelp(); return true; }
         if (inTextarea) { e.preventDefault(); document.activeElement.blur(); return true; }
         e.preventDefault();
@@ -1337,7 +435,7 @@ export function mountNotesView(container) {
           toggleHelp();
           return true;
         }
-        if (e.key === 'c' || e.key === 'C') {
+        if (!e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') {
           e.preventDefault();
           connectMode = !connectMode;
           soundManager.playToggle(connectMode);
@@ -1346,12 +444,12 @@ export function mountNotesView(container) {
         }
         // Ctrl+C — copy selected notes (+ internal connections)
         if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
-          if (selectedIds.size > 0) {
+          if (selection.selectedIds.size > 0) {
             e.preventDefault();
             const page = activePage();
-            const copiedNotes = page.notes.filter(n => selectedIds.has(n.id)).map(n => ({ ...n, blocks: n.blocks.map(b => ({ ...b })) }));
+            const copiedNotes = page.notes.filter(n => selection.selectedIds.has(n.id)).map(n => ({ ...n, blocks: n.blocks.map(b => ({ ...b })) }));
             const copiedConns = page.connections
-              .filter(c => selectedIds.has(c.fromId) && selectedIds.has(c.toId))
+              .filter(c => selection.selectedIds.has(c.fromId) && selection.selectedIds.has(c.toId))
               .map(c => ({ ...c, waypoints: c.waypoints.map(wp => ({ ...wp })) }));
             clipboard = { notes: copiedNotes, connections: copiedConns };
             soundManager.playConfirm();
@@ -1369,7 +467,7 @@ export function mountNotesView(container) {
             const newNotes = clipboard.notes.map(n => {
               const newId = crypto.randomUUID();
               idMap.set(n.id, newId);
-              return { ...n, id: newId, x: n.x + offset, y: n.y + offset };
+              return { ...structuredClone(n), id: newId, x: n.x + offset, y: n.y + offset };
             });
             const newConns = clipboard.connections.map(c => ({
               ...c,
@@ -1381,7 +479,7 @@ export function mountNotesView(container) {
             page.notes.push(...newNotes);
             page.connections.push(...newConns);
             // Select pasted notes
-            selectedIds = new Set(newNotes.map(n => n.id));
+            selection.selectedIds = new Set(newNotes.map(n => n.id));
             persist();
             newNotes.forEach(addNote);
             renderConnections();
@@ -1392,12 +490,12 @@ export function mountNotesView(container) {
           }
         }
         if (e.key === 'Delete' || e.key === 'Backspace') {
-          if (selectedWaypoints.length > 0) {
+          if (selection.selectedWaypoints.length > 0) {
             e.preventDefault();
             const page = activePage();
             // Remove waypoints in reverse index order to keep indices valid
             const byConn = new Map();
-            selectedWaypoints.forEach(({ connId, wpIdx }) => {
+            selection.selectedWaypoints.forEach(({ connId, wpIdx }) => {
               if (!byConn.has(connId)) byConn.set(connId, []);
               byConn.get(connId).push(wpIdx);
             });
@@ -1406,23 +504,23 @@ export function mountNotesView(container) {
               if (!conn) return;
               indices.sort((a, b) => b - a).forEach(i => conn.waypoints.splice(i, 1));
             });
-            selectedWaypoints = [];
+            selection.selectedWaypoints = [];
             soundManager.playBack();
             persist();
             renderConnections();
             return true;
           }
-          if (selectedConnId) {
+          if (selection.selectedConnId) {
             e.preventDefault();
             const page = activePage();
-            page.connections = page.connections.filter(c => c.id !== selectedConnId);
-            selectedConnId = null;
+            page.connections = page.connections.filter(c => c.id !== selection.selectedConnId);
+            selection.selectedConnId = null;
             soundManager.playBack();
             persist();
             renderConnections();
             return true;
           }
-          if (selectedIds.size > 0) {
+          if (selection.selectedIds.size > 0) {
             e.preventDefault();
             deleteSelected();
             return true;
