@@ -1,3 +1,4 @@
+import { escapeHtml } from '../utils/html.js';
 import { session } from '../core/session.js';
 import { focusManager } from '../core/focusManager.js';
 import { router } from '../core/router.js';
@@ -32,7 +33,7 @@ export function mountMainMenu(container) {
 
     el.innerHTML = `
       <div class="menu-title">
-        ${user ? `ACCÈS AUTORISÉ — ${user.username.toUpperCase()}` : 'ACCÈS PUBLIC'}
+        ${user ? `ACCÈS AUTORISÉ — ${escapeHtml(user.username.toUpperCase())}` : 'ACCÈS PUBLIC'}
       </div>
       ${items.map((item, i) => `
         <div class="menu-item${i === focusedIdx ? ' focused' : ''}" data-id="${item.id}" data-idx="${i}">

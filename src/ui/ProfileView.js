@@ -1,3 +1,4 @@
+import { escapeHtml } from '../utils/html.js';
 import { session } from '../core/session.js';
 import { focusManager } from '../core/focusManager.js';
 import { router } from '../core/router.js';
@@ -31,11 +32,11 @@ export function mountProfileView(container) {
       </div>
       <div class="menu-item">
         <span class="menu-item-key">NOM</span>
-        <span class="menu-item-label">${user.username.toUpperCase()}</span>
+        <span class="menu-item-label">${escapeHtml(user.username.toUpperCase())}</span>
       </div>
       <div class="menu-item">
         <span class="menu-item-key">GROUPE</span>
-        <span class="menu-item-label accent" style="color:var(--color-accent)">${user.group.toUpperCase()}</span>
+        <span class="menu-item-label accent" style="color:var(--color-accent)">${escapeHtml(user.group.toUpperCase())}</span>
       </div>
       <div class="menu-item" style="margin-top:16px">
         <span class="menu-item-key">COMPTES</span>

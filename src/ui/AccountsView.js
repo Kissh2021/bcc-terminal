@@ -1,18 +1,10 @@
-import { invoke }       from '@tauri-apps/api/core';
+import { escapeHtml } from '../utils/html.js';
 import { focusManager } from '../core/focusManager.js';
 import { router }       from '../core/router.js';
 import { soundManager } from '../core/soundManager.js';
 import { session }      from '../core/session.js';
 import { showGithubLoader, updateGithubLoader, hideGithubLoader } from './GithubLoader.js';
-import {
-  fetchUsersIndex,
-  createGithubUser,
-  updateGithubUser,
-  deleteGithubUser,
-  getAdminToken,
-  setAdminToken,
-  clearAdminToken,
-} from '../utils/githubUsers.js';
+import { accounts, connectAdmin, getAdminToken, clearAdminToken } from '../services/accounts.js';
 
 const GROUPS = ['public', 'agent', 'directeur', 'admin'];
 
@@ -22,7 +14,8 @@ function canAccess() {
 
 // ── Mount ──────────────────────────────────────────────────────────────────
 
-export function mountAccountsView(container) {
+export function mountAccountsView(container, { signal }) {
+  let revision = 0;
   const view = document.createElement('div');
   view.className = 'doc-import-view';
   container.appendChild(view);
@@ -47,6 +40,7 @@ export function mountAccountsView(container) {
   // ── Token setup ────────────────────────────────────────────────────────────
 
   function renderTokenSetup() {
+    revision++;
     view.innerHTML = `
       <div class="di-title">CONFIGURER L'ACCÈS <span>ADMIN</span></div>
       <div class="di-form">
@@ -70,14 +64,8 @@ export function mountAccountsView(container) {
       fb.textContent = 'Vérification…';
       fb.className   = 'di-feedback';
       try {
-        const res = await fetch(`https://api.github.com/repos/kissh2021/bcc-docs`, {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Accept':        'application/vnd.github+json',
-          },
-        });
-        if (!res.ok) throw new Error('Token invalide ou accès refusé.');
-        setAdminToken(token);
+        await connectAdmin(token, signal);
+        if (signal.aborted) return;
         soundManager.playConfirm?.();
         await renderMain();
       } catch (err) {
@@ -90,28 +78,31 @@ export function mountAccountsView(container) {
   // ── Vue principale ─────────────────────────────────────────────────────────
 
   async function renderMain(feedback = null) {
+    if (signal.aborted) return;
+    const request = ++revision;
     const adminToken = getAdminToken();
     let users = [];
     let fetchError = null;
 
     try {
-      users = await fetchUsersIndex(adminToken);
+      users = await accounts.list(adminToken, signal);
     } catch (err) {
       fetchError = err.message;
     }
 
+    if (signal.aborted || revision !== request) return;
     const currentId = session.currentUser()?.id;
 
     view.innerHTML = `
       <div class="di-title">GESTION DES <span>COMPTES</span></div>
 
-      ${fetchError ? `<div class="di-feedback error">${fetchError}</div>` : ''}
+      ${fetchError ? `<div class="di-feedback error">${escapeHtml(fetchError)}</div>` : ''}
 
       <div class="di-form" id="av-form" style="display:${formVisible ? 'block' : 'none'}">
         <div class="di-field">
           <label class="di-label">${editingUser ? 'Identifiant' : 'Nouvel identifiant'}</label>
           <input class="di-input" id="av-username" type="text"
-            value="${editingUser?.username ?? ''}"
+            value="${escapeHtml(editingUser?.username ?? '')}"
             ${editingUser ? 'readonly style="opacity:0.6"' : ''}
             spellcheck="false" autocomplete="off" placeholder="nom_utilisateur" />
         </div>
@@ -134,7 +125,7 @@ export function mountAccountsView(container) {
             autocomplete="new-password" />
         </div>
         <div class="di-feedback ${feedback?.type ?? ''}" id="av-feedback">
-          ${feedback?.message ?? ''}
+          ${escapeHtml(feedback?.message ?? '')}
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           <button class="di-submit" id="av-submit">
@@ -164,12 +155,12 @@ export function mountAccountsView(container) {
         ${users.length === 0 && !fetchError
           ? `<div style="opacity:0.4;font-size:11px;padding:8px">Aucun utilisateur dans _users.json.</div>`
           : users.map(u => `
-              <div class="di-doc-item" data-id="${u.id}">
-                <span class="di-doc-name">${u.username}</span>
-                <span class="di-doc-meta">${u.group.toUpperCase()}</span>
-                <button class="di-doc-edit av-edit-btn" data-id="${u.id}">✎</button>
+              <div class="di-doc-item" data-id="${escapeHtml(u.id)}">
+                <span class="di-doc-name">${escapeHtml(u.username)}</span>
+                <span class="di-doc-meta">${escapeHtml(u.group.toUpperCase())}</span>
+                <button class="di-doc-edit av-edit-btn" data-id="${escapeHtml(u.id)}">✎</button>
                 ${u.id !== currentId
-                  ? `<button class="di-doc-del av-del-btn" data-id="${u.id}">✕</button>`
+                  ? `<button class="di-doc-del av-del-btn" data-id="${escapeHtml(u.id)}">✕</button>`
                   : `<span style="opacity:0.3;font-size:10px;padding:0 6px">VOUS</span>`
                 }
               </div>
@@ -229,11 +220,7 @@ export function mountAccountsView(container) {
       try {
         if (editingUser) {
           const editedUsername = editingUser.username;
-          const changes = { group };
-          if (password) {
-            changes.passwordHash = await invoke('hash_password', { password });
-          }
-          await updateGithubUser(editingUser.id, changes, adminToken);
+          await accounts.update(editingUser, { group, password }, adminToken);
           soundManager.playConfirm?.();
           updateGithubLoader('ENREGISTRÉ');
           await new Promise(r => setTimeout(r, 400));
@@ -242,8 +229,7 @@ export function mountAccountsView(container) {
           formVisible = false;
           renderMain({ type: 'ok', message: `"${editedUsername}" mis à jour.` });
         } else {
-          const passwordHash = await invoke('hash_password', { password });
-          const created = await createGithubUser({ username, passwordHash, group }, adminToken);
+          const created = await accounts.create({ username, password, group }, adminToken);
           soundManager.playConfirm?.();
           updateGithubLoader('CRÉÉ');
           await new Promise(r => setTimeout(r, 400));
@@ -276,7 +262,7 @@ export function mountAccountsView(container) {
         if (!user) return;
         showGithubLoader('SUPPRESSION…');
         try {
-          await deleteGithubUser(user.id, adminToken);
+          await accounts.remove(user, adminToken);
           soundManager.playConfirm?.();
           if (editingUser?.id === user.id) { editingUser = null; formVisible = false; }
           updateGithubLoader('SUPPRIMÉ');

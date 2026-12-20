@@ -48,6 +48,7 @@ export default {
 };
 
 async function doLogin(prefilledUsername, outputRenderer, session, terminal, router) {
+  const signal = router.signal();
   let username = prefilledUsername;
 
   if (!username) {
@@ -63,7 +64,9 @@ async function doLogin(prefilledUsername, outputRenderer, session, terminal, rou
   outputRenderer.printLine('AUTHENTIFICATION EN COURS...', 'dim');
   await delay(600);
 
-  const result = await session.login(username, password);
+  if (signal.aborted) return;
+  const result = await session.login(username, password, signal);
+  if (signal.aborted) return;
   if (result.success) {
     outputRenderer.printLine('─'.repeat(40), 'separator');
     outputRenderer.printLine(`ACCÈS AUTORISÉ`, 'accent');
@@ -75,7 +78,7 @@ async function doLogin(prefilledUsername, outputRenderer, session, terminal, rou
     document.dispatchEvent(new CustomEvent('bcc:session-changed'));
     // Go back to main menu
     await delay(800);
-    router.replace('main-menu');
+    if (!signal.aborted) router.replace('main-menu');
   } else {
     outputRenderer.printLine(`ACCÈS REFUSÉ — ${result.error}`, 'error');
   }

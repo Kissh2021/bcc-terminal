@@ -49,6 +49,7 @@ async fn fetch_users_json() -> Result<Vec<GithubUser>, String> {
     let client = Client::new();
     let res = client
         .get(&url)
+        .timeout(std::time::Duration::from_secs(8))
         .header("Accept", "application/vnd.github+json")
         .header("Authorization", format!("Bearer {}", GITHUB_READONLY_TOKEN))
         .header("X-GitHub-Api-Version", "2022-11-28")
@@ -118,10 +119,14 @@ async fn login(username: String, password: String) -> Result<UserInfo, String> {
 async fn restore_session(user_id: String) -> Result<UserInfo, String> {
     let users = fetch_users_json().await?;
 
+    restored_user(&users, &user_id)
+}
+
+fn restored_user(users: &[GithubUser], user_id: &str) -> Result<UserInfo, String> {
     let user = users
         .iter()
         .find(|u| u.id == user_id)
-        .ok_or_else(|| "SESSION EXPIRÉE — UTILISATEUR SUPPRIMÉ".to_string())?;
+        .ok_or_else(|| "SESSION_EXPIRED".to_string())?;
 
     Ok(UserInfo {
         id:       user.id.clone(),
@@ -155,4 +160,20 @@ fn main() {
         .invoke_handler(tauri::generate_handler![login, restore_session, hash_password, relaunch])
         .run(tauri::generate_context!())
         .expect("Erreur lors du lancement de BCC Terminal");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_verified_absence_expires_the_session() {
+        assert_eq!(restored_user(&[], "missing").unwrap_err(), "SESSION_EXPIRED");
+        let user = GithubUser {
+            id: "1".into(), username: "A".into(), group: "agent".into(), password_hash: String::new(),
+        };
+        let restored = restored_user(&[user], "1").unwrap();
+        assert_eq!(restored.group, "agent");
+        assert_eq!(restored.username, "A");
+    }
 }

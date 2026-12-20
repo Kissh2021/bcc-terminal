@@ -1,16 +1,19 @@
+import { escapeHtml } from '../utils/html.js';
+import { getAdminToken } from '../services/accounts.js';
+import { documents } from '../services/documents.js';
 import { vfs }            from '../core/vfs.js';
 import { session }        from '../core/session.js';
 import { focusManager }   from '../core/focusManager.js';
 import { router }         from '../core/router.js';
 import { soundManager }   from '../core/soundManager.js';
-import { resolveContent, getCachedIndex, deleteGithubDoc, ejectSingleGithubDoc, injectGithubDocs } from '../utils/githubDocs.js';
+
 import { setEditDoc }     from '../utils/docImportState.js';
 import { showGithubLoader, updateGithubLoader, hideGithubLoader } from '../ui/GithubLoader.js';
 
 export async function mountDocumentList(container, { signal }) {
   signal.addEventListener("abort", hideGithubLoader, { once: true });
   showGithubLoader('RÉCUPÉRATION DES DOCUMENTS…');
-  await Promise.allSettled([injectGithubDocs(), new Promise(r => setTimeout(r, 700))]);
+  await Promise.allSettled([documents.sync(signal), new Promise(r => setTimeout(r, 700))]);
   if (signal.aborted) return;
   hideGithubLoader();
 
@@ -60,8 +63,8 @@ export async function mountDocumentList(container, { signal }) {
         <div class="menu-item${i === focusedIdx ? ' focused' : ''}${f.restricted ? ' restricted' : ''}"
              data-idx="${i}" style="gap:8px">
           <span class="menu-item-key">${f.restricted ? '[■]' : '[ ]'}</span>
-          <span class="menu-item-label" style="flex:1">${f.name}</span>
-          <span class="menu-item-desc">${f.path}</span>
+          <span class="menu-item-label" style="flex:1">${escapeHtml(f.name)}</span>
+          <span class="menu-item-desc">${escapeHtml(f.path)}</span>
           ${canManage && f.githubDoc && !f.restricted ? `
             <button class="doc-action-btn doc-edit-btn" data-idx="${i}" title="Modifier">✎</button>
             <button class="doc-action-btn doc-del-btn"  data-idx="${i}" title="Supprimer">✕</button>
@@ -82,7 +85,7 @@ export async function mountDocumentList(container, { signal }) {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const file  = allFiles[parseInt(btn.dataset.idx)];
-        const index = getCachedIndex();
+        const index = documents.cached();
         const doc   = index.find(d => d.githubPath === file.githubPath);
         if (!doc) return;
         setEditDoc(doc);
@@ -95,20 +98,19 @@ export async function mountDocumentList(container, { signal }) {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const file  = allFiles[parseInt(btn.dataset.idx)];
-        const index = getCachedIndex();
+        const index = documents.cached();
         const doc   = index.find(d => d.githubPath === file.githubPath);
         if (!doc) return;
 
-        const adminToken = (await import('../utils/githubDocs.js')).getAdminToken();
+        const adminToken = getAdminToken();
         if (!adminToken) {
           alert('Token admin requis. Ouvre d\'abord la vue IMPORTER pour configurer ton accès.');
           return;
         }
 
         showGithubLoader('SUPPRESSION…');
-        const result = await deleteGithubDoc(doc, adminToken);
+        const result = await documents.remove(doc, adminToken);
         if (result.ok) {
-          ejectSingleGithubDoc(doc);
           allFiles.splice(parseInt(btn.dataset.idx), 1);
           if (focusedIdx >= allFiles.length) focusedIdx = Math.max(0, allFiles.length - 1);
           updateGithubLoader('SUPPRIMÉ');
@@ -146,7 +148,7 @@ export async function mountDocumentList(container, { signal }) {
     if (isRemote) {
       showGithubLoader('CHARGEMENT…');
       const [resolved] = await Promise.allSettled([
-        resolveContent(result.content),
+        documents.resolve(result.content, signal),
         new Promise(r => setTimeout(r, 400)), // minimum 400ms
       ]);
       if (signal.aborted) return;
@@ -161,7 +163,7 @@ export async function mountDocumentList(container, { signal }) {
       hideGithubLoader();
     } else {
       try {
-        content = await resolveContent(result.content);
+        content = await documents.resolve(result.content, signal);
       } catch (err) {
         document.dispatchEvent(new CustomEvent('bcc:terminal-message', {
           detail: { text: `ERREUR CHARGEMENT : ${err.message}`, cssClass: 'error' },

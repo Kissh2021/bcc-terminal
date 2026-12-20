@@ -1,3 +1,4 @@
+import { escapeHtml } from '../utils/html.js';
 import { session } from '../core/session.js';
 import { focusManager } from '../core/focusManager.js';
 import { router } from '../core/router.js';
@@ -39,8 +40,8 @@ function renderAccountList(el, accounts) {
     ${accounts.map((acc, i) => `
       <div class="menu-item" data-idx="${i}">
         <span class="menu-item-key">[${i + 1}]</span>
-        <span class="menu-item-label">${acc.username.toUpperCase()}</span>
-        <span class="menu-item-desc">${acc.group.toUpperCase()}</span>
+        <span class="menu-item-label">${escapeHtml(acc.username.toUpperCase())}</span>
+        <span class="menu-item-desc">${escapeHtml(acc.group.toUpperCase())}</span>
       </div>
     `).join('')}
     <div class="menu-item" data-new>
@@ -90,6 +91,7 @@ function renderLoginForm(el) {
   usernameEl?.focus();
 
   const submit = async () => {
+    if (submitBtn.disabled) return;
     const username = usernameEl.value.trim();
     const password = passwordEl.value;
     if (!username || !password) {
@@ -99,8 +101,11 @@ function renderLoginForm(el) {
     errorEl.textContent = 'AUTHENTIFICATION EN COURS...';
     submitBtn.disabled = true;
 
+    const signal = router.signal();
     await delay(500);
-    const result = await session.login(username, password);
+    if (signal.aborted) return;
+    const result = await session.login(username, password, signal);
+    if (signal.aborted) return;
     if (result.success) {
       document.dispatchEvent(new CustomEvent('bcc:session-changed'));
       soundManager.playLogin(); router.replace('main-menu');
@@ -125,7 +130,7 @@ function renderLoginForm(el) {
 
 async function replaceWithPasswordForm(el, username) {
   el.innerHTML = `
-    <div class="menu-title">CONNEXION — ${username.toUpperCase()}</div>
+    <div class="menu-title">CONNEXION — ${escapeHtml(username.toUpperCase())}</div>
     <div style="display:flex;flex-direction:column;gap:12px;width:100%;max-width:480px">
       <label style="font-size:11px;letter-spacing:0.2em;color:var(--color-text-dim)">MOT DE PASSE</label>
       <input id="login-password" type="password" autocomplete="off"
@@ -148,13 +153,17 @@ async function replaceWithPasswordForm(el, username) {
   passwordEl?.focus();
 
   const submit = async () => {
+    if (submitBtn.disabled) return;
     const password = passwordEl.value;
     if (!password) { errorEl.textContent = 'Mot de passe requis'; return; }
     errorEl.textContent = 'AUTHENTIFICATION EN COURS...';
     submitBtn.disabled = true;
 
+    const signal = router.signal();
     await delay(500);
-    const result = await session.login(username, password);
+    if (signal.aborted) return;
+    const result = await session.login(username, password, signal);
+    if (signal.aborted) return;
     if (result.success) {
       document.dispatchEvent(new CustomEvent('bcc:session-changed'));
       soundManager.playLogin(); router.replace('main-menu');

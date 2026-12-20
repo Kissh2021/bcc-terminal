@@ -1,4 +1,5 @@
-import { injectGithubDocs } from '../utils/githubDocs.js';
+import { documents } from '../services/documents.js';
+
 import { showGithubLoader, hideGithubLoader } from '../ui/GithubLoader.js';
 
 export default {
@@ -8,7 +9,7 @@ export default {
   secret: false,
   async handler(args, { outputRenderer, vfs }) {
     showGithubLoader('RÉCUPÉRATION DES DOCUMENTS…');
-    await injectGithubDocs();
+    await documents.sync();
     hideGithubLoader();
 
     const result = vfs.ls(args[0]);

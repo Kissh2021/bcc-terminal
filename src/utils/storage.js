@@ -1,12 +1,14 @@
+import { reportError } from '../services/errors.js';
+
 const PREFIX = 'bcc_';
 
 export const storage = {
   get(key, fallback = null) {
     try {
       const raw = localStorage.getItem(PREFIX + key);
-      if (raw === null) return fallback;
-      return JSON.parse(raw);
+      return raw === null ? fallback : JSON.parse(raw);
     } catch {
+      reportError('Lecture locale impossible — ' + key);
       return fallback;
     }
   },
@@ -14,16 +16,24 @@ export const storage = {
   set(key, value) {
     try {
       localStorage.setItem(PREFIX + key, JSON.stringify(value));
+      return true;
     } catch {
-      // localStorage full or unavailable — silently ignore
+      reportError('Enregistrement local impossible — ' + key);
+      return false;
     }
   },
 
   remove(key) {
-    localStorage.removeItem(PREFIX + key);
+    try {
+      localStorage.removeItem(PREFIX + key);
+      return true;
+    } catch {
+      reportError('Suppression locale impossible — ' + key);
+      return false;
+    }
   },
 
   has(key) {
-    return localStorage.getItem(PREFIX + key) !== null;
+    return this.get(key) !== null;
   },
 };

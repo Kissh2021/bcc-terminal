@@ -1,3 +1,4 @@
+import { escapeHtml } from '../utils/html.js';
 import { session } from '../core/session.js';
 import { router } from '../core/router.js';
 import { soundManager } from '../core/soundManager.js';
@@ -36,8 +37,8 @@ function render(el) {
     <div class="header-sep"></div>
     ${user
       ? `<div class="header-user">
-           <span class="username">${user.username.toUpperCase()}</span>
-           <span class="group-badge">${user.group.toUpperCase()}</span>
+           <span class="username">${escapeHtml(user.username.toUpperCase())}</span>
+           <span class="group-badge">${escapeHtml(user.group.toUpperCase())}</span>
          </div>`
       : `<div class="header-user"><span style="opacity:0.4;font-size:10px;letter-spacing:0.2em">NON AUTHENTIFIÉ</span></div>`
     }

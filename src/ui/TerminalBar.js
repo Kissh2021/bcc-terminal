@@ -1,3 +1,4 @@
+import { escapeHtml } from '../utils/html.js';
 import { terminal } from '../core/terminal.js';
 import { focusManager } from '../core/focusManager.js';
 import { outputRenderer } from '../core/outputRenderer.js';
@@ -164,7 +165,7 @@ export function mountTerminalBar(el) {
     try {
       update = await checkUpdate();
     } catch (err) {
-      showToast(`<span class="start-toast-icon">✗</span> ${err?.message ?? String(err)}`);
+      showToast(`<span class="start-toast-icon">✗</span> ${escapeHtml(err?.message ?? String(err))}`);
       hideToast(5000);
       return;
     }

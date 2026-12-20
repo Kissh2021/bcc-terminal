@@ -1,3 +1,4 @@
+import { documents } from './services/documents.js';
 // ── Styles ──────────────────────────────────────────────────────────────────
 import './styles/base.css';
 import './styles/themes.css';
@@ -44,7 +45,7 @@ import { getCurrentWindow }    from '@tauri-apps/api/window';
 import { openDocumentViewer, closeDocumentViewer } from './ui/DocumentViewer.js';
 import { filesystem }          from './data/filesystem.js';
 import { injectCustomDocs }    from './utils/customDocs.js';
-import { injectGithubDocs }    from './utils/githubDocs.js';
+
 
 // ── Expose globals for commands that need them (avoids circular deps) ─────────
 window.__bcc__ = { storage, commandRegistry };
@@ -71,12 +72,12 @@ async function init() {
   // 3. Init sound (prépare l'AudioContext dès la première interaction)
   soundManager.init();
 
-  // 4. Restore session (vérifie le token auprès du serveur)
-  await session.restore();
+  // Restore in parallel with the title sequence.
+  const restoration = session.restore();
 
   // 4b. Inject custom docs (localStorage legacy) + GitHub docs into the VFS
   injectCustomDocs(filesystem);
-  await injectGithubDocs();
+  void documents.sync();
 
   // 4. Mount persistent UI elements
   mountHeader(document.getElementById('header'));
@@ -109,7 +110,8 @@ async function init() {
   });
 
   // 8. Boot sequence → then main menu
-  await runBootSequence(contentEl, updatePromise);
+  await Promise.all([runBootSequence(contentEl, updatePromise), restoration]);
+  document.dispatchEvent(new CustomEvent("bcc:session-changed"));
   await router.replace('main-menu');
 
   // 9. Afficher la version dans le titre de la fenêtre

@@ -1,19 +1,11 @@
+import { escapeHtml } from '../utils/html.js';
+import { documents } from '../services/documents.js';
 import { focusManager }             from '../core/focusManager.js';
 import { router }                   from '../core/router.js';
 import { soundManager }             from '../core/soundManager.js';
 import { session }                  from '../core/session.js';
 import { getEditDoc, clearEditDoc } from '../utils/docImportState.js';
-import {
-  fetchIndex,
-  fetchDocContent,
-  createGithubDoc,
-  deleteGithubDoc,
-  injectSingleGithubDoc,
-  ejectSingleGithubDoc,
-  getAdminToken,
-  setAdminToken,
-  clearAdminToken,
-} from '../utils/githubDocs.js';
+import { connectAdmin, getAdminToken, clearAdminToken } from '../services/accounts.js';
 import { ACCESS_OPTIONS } from '../utils/customDocs.js';
 
 // ── Dossiers cibles ────────────────────────────────────────────────────────
@@ -32,14 +24,14 @@ function canAccess() {
 
 // ── Mount ──────────────────────────────────────────────────────────────────
 
-export function mountDocImportView(container) {
+export function mountDocImportView(container, { signal }) {
+  let revision = 0;
   const view = document.createElement('div');
   view.className = 'doc-import-view';
   container.appendChild(view);
 
   // État édition — peut être pré-rempli depuis DocumentList
   let editingDoc  = getEditDoc() ?? null;
-  let editContent = '';
   clearEditDoc();
 
   // ── Accès refusé ─────────────────────────────────────────────────────────
@@ -59,6 +51,7 @@ export function mountDocImportView(container) {
   // ── Token setup ───────────────────────────────────────────────────────────
 
   function renderTokenSetup() {
+    revision++;
     view.innerHTML = `
       <div class="di-title">CONFIGURER L'ACCÈS <span>ADMIN</span></div>
       <div class="di-form" id="di-form">
@@ -76,7 +69,7 @@ export function mountDocImportView(container) {
         <div class="di-feedback" id="di-feedback"></div>
         <button class="di-submit" id="di-token-submit">VALIDER</button>
       </div>
-      <div class="di-hint">Ce token est stocké localement dans ton navigateur uniquement.</div>
+      <div class="di-hint">Jeton conservé en mémoire jusqu’à la déconnexion.</div>
     `;
 
     view.querySelector('#di-token-submit').addEventListener('click', async () => {
@@ -86,11 +79,8 @@ export function mountDocImportView(container) {
       fb.textContent = 'Vérification…';
       fb.className = 'di-feedback';
       try {
-        const res = await fetch(`https://api.github.com/repos/kissh2021/bcc-docs`, {
-          headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json' },
-        });
-        if (!res.ok) throw new Error('Token invalide ou accès refusé.');
-        setAdminToken(token);
+        await connectAdmin(token, signal);
+        if (signal.aborted) return;
         soundManager.playLogin?.();
         renderMain();
       } catch (err) {
@@ -103,17 +93,22 @@ export function mountDocImportView(container) {
   // ── Vue principale ────────────────────────────────────────────────────────
 
   async function renderMain(feedback = null) {
+    if (signal.aborted) return;
+    const request = ++revision;
     const adminToken = getAdminToken();
-    const index      = await fetchIndex().catch(() => []);
-
-    // Pré-remplir le contenu si on édite
-    let prefillContent = '';
-    if (editingDoc) {
-      try {
-        prefillContent = editContent || await fetchDocContent(editingDoc.githubPath);
-        editContent = prefillContent;
-      } catch { prefillContent = ''; }
+    let index, prefillContent = '';
+    try {
+      index = await documents.list({ token: adminToken, signal });
+      if (editingDoc) {
+        prefillContent = await documents.read(editingDoc.githubPath, { token: adminToken, signal });
+      }
+    } catch (error) {
+      if (signal.aborted || request !== revision) return;
+      renderTokenSetup();
+      setFeedback('error', error.message);
+      return;
     }
+    if (signal.aborted || request !== revision) return;
 
     view.innerHTML = `
       <div class="di-title">${editingDoc ? 'MODIFIER UN' : 'IMPORTER UN'} <span>DOCUMENT</span></div>
@@ -127,7 +122,7 @@ export function mountDocImportView(container) {
             id="di-filename"
             type="text"
             placeholder="ex : rapport-alpha.md"
-            value="${editingDoc?.filename ?? ''}"
+            value="${escapeHtml(editingDoc?.filename ?? '')}"
             spellcheck="false"
             autocomplete="off"
           />
@@ -167,11 +162,11 @@ export function mountDocImportView(container) {
             id="di-content"
             placeholder="Écris le contenu ici…"
             spellcheck="false"
-          >${prefillContent}</textarea>
+          >${escapeHtml(prefillContent)}</textarea>
         </div>
 
         <div class="di-feedback ${feedback?.type ?? ''}" id="di-feedback">
-          ${feedback?.message ?? ''}
+          ${escapeHtml(feedback?.message ?? '')}
         </div>
 
         <div style="display:flex;gap:10px;align-items:center">
@@ -191,12 +186,12 @@ export function mountDocImportView(container) {
         ${index.length === 0
           ? `<div class="di-empty">Aucun document importé.</div>`
           : index.map(doc => `
-              <div class="di-doc-item" data-id="${doc.id}">
-                <span class="di-doc-name">${doc.filename}</span>
+              <div class="di-doc-item" data-id="${escapeHtml(doc.id)}">
+                <span class="di-doc-name">${escapeHtml(doc.filename)}</span>
                 <span class="di-doc-meta">/${doc.folder}</span>
                 <span class="di-doc-access">${ACCESS_OPTIONS.find(a => a.value === doc.accessKey)?.label ?? doc.accessKey}</span>
-                <button class="di-doc-edit" data-id="${doc.id}" title="Modifier">✎</button>
-                <button class="di-doc-del"  data-id="${doc.id}" title="Supprimer">✕</button>
+                <button class="di-doc-edit" data-id="${escapeHtml(doc.id)}" title="Modifier">✎</button>
+                <button class="di-doc-del"  data-id="${escapeHtml(doc.id)}" title="Supprimer">✕</button>
               </div>
             `).join('')
         }
@@ -223,34 +218,20 @@ export function mountDocImportView(container) {
 
       setFeedback('', 'Envoi en cours…');
 
-      // Si on édite et que le nom ou le dossier a changé → supprimer l'ancien
-      const isRename = editingDoc && (finalName !== editingDoc.filename || folder !== editingDoc.folder);
-      if (isRename) {
-        const delResult = await deleteGithubDoc(editingDoc, adminToken);
-        if (!delResult.ok) {
-          setFeedback('error', `Suppression ancienne version : ${delResult.error}`);
-          return;
-        }
-        ejectSingleGithubDoc(editingDoc);
-      }
-
-      const result = await createGithubDoc(
+      const result = await documents.save(
         { filename: finalName, folder, accessKey, isMarkdown, content },
-        adminToken
+        adminToken, editingDoc
       );
 
       if (!result.ok) {
         soundManager.playError?.();
-        renderMain({ type: 'error', message: result.error });
+        setFeedback('error', result.error);
         return;
       }
 
       soundManager.playConfirm?.();
-      ejectSingleGithubDoc(result.doc);
-      injectSingleGithubDoc(result.doc);
       const wasEditing = editingDoc;
       editingDoc  = null;
-      editContent = '';
       renderMain({ type: 'ok', message: `"${finalName}" ${wasEditing ? 'mis à jour' : 'ajouté'} dans /${folder}.` });
     });
 
@@ -258,7 +239,6 @@ export function mountDocImportView(container) {
 
     view.querySelector('#di-cancel')?.addEventListener('click', () => {
       editingDoc  = null;
-      editContent = '';
       renderMain();
     });
 
@@ -276,7 +256,6 @@ export function mountDocImportView(container) {
         const doc = index.find(d => d.id === btn.dataset.id);
         if (!doc) return;
         editingDoc  = doc;
-        editContent = '';
         renderMain();
       });
     });
@@ -289,13 +268,12 @@ export function mountDocImportView(container) {
         if (!doc) return;
         soundManager.playBack?.();
         setFeedback('', 'Suppression…');
-        const result = await deleteGithubDoc(doc, adminToken);
+        const result = await documents.remove(doc, adminToken);
         if (!result.ok) {
-          renderMain({ type: 'error', message: result.error });
+          setFeedback('error', result.error);
           return;
         }
-        ejectSingleGithubDoc(doc);
-        if (editingDoc?.id === doc.id) { editingDoc = null; editContent = ''; }
+        if (editingDoc?.id === doc.id) { editingDoc = null; }
         renderMain({ type: 'ok', message: `"${doc.filename}" supprimé.` });
       });
     });

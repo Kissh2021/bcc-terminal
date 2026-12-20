@@ -1,50 +1,51 @@
-import { invoke } from '@tauri-apps/api/core';
+import { auth } from '../services/auth.js';
+import { clearAdminToken } from '../services/accounts.js';
+import { reportError } from '../services/errors.js';
 import { storage } from '../utils/storage.js';
 
 let currentUser = null;
-
-// ── Session ────────────────────────────────────────────────────────────────
+let generation = 0;
 
 export const session = {
-  async login(username, password) {
+  async login(username, password, signal) {
+    const attempt = ++generation;
     try {
-      // invoke() appelle la commande Rust login()
-      // Retourne { id, username, group } ou rejette avec une string d'erreur
-      const user = await invoke('login', { username, password });
+      const user = await auth.login(username, password);
+      if (attempt !== generation || signal?.aborted) return { success: false, error: 'Connexion annulée' };
+      clearAdminToken();
       currentUser = user;
-      storage.set('session', { id: user.id, username: user.username, group: user.group });
-
-      // Mémorisation du compte (sans mot de passe)
-      const accounts = storage.get('accounts', []);
-      if (!accounts.find(a => a.username === user.username)) {
-        accounts.push({ username: user.username, group: user.group });
-        storage.set('accounts', accounts);
-      }
-
-      return { success: true, user: currentUser };
-    } catch (err) {
-      // Rust retourne Err(String) → invoke() rejette avec la string directement
-      return { success: false, error: typeof err === 'string' ? err : (err.message ?? 'ERREUR INCONNUE') };
+      if (!storage.set('session', { id: user.id })) storage.remove('session');
+      const accounts = this.getSavedAccounts().filter(a => a.username !== user.username);
+      storage.set('accounts', [...accounts, { username: user.username, group: user.group }]);
+      return { success: true, user };
+    } catch (error) {
+      return { success: false, error: error?.message ?? String(error) };
     }
   },
 
   logout() {
+    generation++;
     currentUser = null;
+    clearAdminToken();
     storage.remove('session');
   },
 
   async restore() {
+    const attempt = ++generation;
+    currentUser = null;
+    clearAdminToken();
+    storage.remove('github-admin-token');
     const saved = storage.get('session');
     if (!saved?.id) return null;
-
     try {
-      // Re-vérifie que l'utilisateur existe toujours dans _users.json
-      const user = await invoke('restore_session', { userId: saved.id });
+      const user = await auth.restore(saved.id);
+      if (attempt !== generation) return null;
       currentUser = user;
-      return currentUser;
-    } catch {
-      // Utilisateur supprimé ou réseau indisponible — on efface la session
-      storage.remove('session');
+      return user;
+    } catch (error) {
+      if (attempt !== generation) return null;
+      if (auth.expired(error)) storage.remove('session');
+      else reportError('Session non vérifiée — mode public. Reconnectez-vous dès que le réseau revient.');
       return null;
     }
   },
@@ -62,7 +63,7 @@ export const session = {
     const hierarchy = ['public', 'agent', 'directeur', 'admin'];
     const userLevel     = hierarchy.indexOf(currentUser.group);
     const requiredLevel = hierarchy.indexOf(group);
-    return userLevel >= requiredLevel;
+    return requiredLevel >= 0 && userLevel >= requiredLevel;
   },
 
   hasAccessToNode(node) {
@@ -81,11 +82,12 @@ export const session = {
   },
 
   getSavedAccounts() {
-    return storage.get('accounts', []);
+    const accounts = storage.get('accounts', []);
+    return Array.isArray(accounts) ? accounts.filter(a => typeof a?.username === 'string' && typeof a.group === 'string') : [];
   },
 
   removeSavedAccount(username) {
-    const accounts = storage.get('accounts', []).filter(a => a.username !== username);
+    const accounts = this.getSavedAccounts().filter(a => a.username !== username);
     storage.set('accounts', accounts);
   },
 };
