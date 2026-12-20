@@ -10,15 +10,14 @@ export function createDocumentService(adapter, root) {
   function apply(docs) {
     const folders = new Map();
     for (const folder of Object.values(root.children)) {
-      folders.set(folder.name, Object.fromEntries(Object.entries(folder.children).filter(([, n]) => !n._githubDoc)));
+      folders.set(folder.name, Object.fromEntries(Object.entries(folder.children).filter(([, n]) => !n.remotePath)));
     }
     for (const doc of docs) {
       const children = folders.get(doc.folder);
       if (!children || Object.hasOwn(children, doc.filename)) throw new Error('Collision avec un document local');
       children[doc.filename] = {
         type: 'file', name: doc.filename, allowedGroups: doc.allowedGroups, allowedUsers: doc.allowedUsers ?? null,
-        isMarkdown: doc.isMarkdown, _githubDoc: true, _githubPath: doc.githubPath,
-        content: '__GITHUB__:' + doc.githubPath,
+        isMarkdown: doc.isMarkdown, remotePath: doc.githubPath,
       };
     }
     for (const [name, children] of folders) root.children[name].children = children;
@@ -32,7 +31,7 @@ export function createDocumentService(adapter, root) {
     try {
       if (input) {
         const node = root.children[input.folder]?.children[input.filename];
-        if (node && !node._githubDoc) throw new Error('Document local réservé');
+        if (node && !node.remotePath) throw new Error('Document local réservé');
       }
       const { next, doc } = await adapter.change(input, previous, token);
       apply(next);
@@ -46,6 +45,8 @@ export function createDocumentService(adapter, root) {
 
   return {
     cached: () => index,
+    find: path => index.find(doc => doc.githubPath === path),
+    readDocument: (doc, options) => adapter.read(doc.githubPath, options),
     list: options => adapter.list(options),
     read: (path, options) => adapter.read(path, options),
     save: (input, token, previous) => change(input, previous, token),
@@ -63,8 +64,6 @@ export function createDocumentService(adapter, root) {
         return false;
       }
     },
-    resolve: (value, signal) => value.startsWith('__GITHUB__:')
-      ? adapter.read(value.slice('__GITHUB__:'.length), { signal }) : Promise.resolve(value),
   };
 }
 

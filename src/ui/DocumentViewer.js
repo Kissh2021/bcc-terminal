@@ -55,6 +55,7 @@ export function openDocumentViewer(content, name) {
     },
     focus() {},
   };
+  overlayEl.querySelector('.doc-viewer-close').focus();
   focusManager.claim(component);
 }
 
@@ -64,6 +65,7 @@ export function closeDocumentViewer() {
   const closing = overlayEl;
   overlayEl = null;
   closing.removeAttribute('id');
+  closing.classList.add('doc-viewer-exit');
   closing.classList.add('closing');
   focusManager.release('doc-viewer');
   setTimeout(() => {

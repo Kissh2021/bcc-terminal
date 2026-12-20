@@ -28,7 +28,7 @@ export function mountProfileView(container) {
       <div class="menu-title">MON PROFIL</div>
       <div class="menu-item">
         <span class="menu-item-key">ID</span>
-        <span class="menu-item-label">${user.id}</span>
+        <span class="menu-item-label">${escapeHtml(user.id)}</span>
       </div>
       <div class="menu-item">
         <span class="menu-item-key">NOM</span>

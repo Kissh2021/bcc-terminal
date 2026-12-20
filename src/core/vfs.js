@@ -11,7 +11,7 @@ function getNode(path) {
   const parts = splitPath(path);
   let node = filesystem;
   for (const part of parts) {
-    if (!node.children || !node.children[part]) return null;
+    if (!session.hasAccessToNode(node) || !node.children || !Object.hasOwn(node.children, part)) return null;
     node = node.children[part];
   }
   return node;
@@ -53,12 +53,12 @@ export const vfs = {
     if (!node) return { error: `ls: ${path || cwd}: Introuvable` };
     if (node.type !== 'dir') return { error: `ls: N'est pas un répertoire` };
 
+    if (!session.hasAccessToNode(node)) return { error: 'ACCÈS REFUSÉ — NIVEAU DE CLEARANCE INSUFFISANT' };
     const entries = Object.values(node.children || {}).map(child => ({
       name:       child.name,
       type:       child.type,
       restricted: !session.hasAccessToNode(child),
-      githubDoc:  child._githubDoc  ?? false,
-      githubPath: child._githubPath ?? null,
+      remotePath: child.remotePath ?? null,
     }));
 
     return { entries };
@@ -74,6 +74,7 @@ export const vfs = {
     }
     return {
       content: node.content,
+      remotePath: node.remotePath,
       isMarkdown: node.isMarkdown ?? false,
       name: node.name,
     };

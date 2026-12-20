@@ -27,7 +27,14 @@ async function navigate(name, props, mode) {
     active = { name, controller };
     // A slow view may be left while it loads. It owns only its detached host.
     const mounted = Promise.resolve(views.get(name)(host, { ...props, signal }));
-    if (!focusManager.current()) focusManager.claim({ id: 'loading', handleKeydown(e) { if (e.key === 'Escape') router.pop(); } });
+    if (!focusManager.current()) {
+      focusManager.claim({
+        id: 'loading',
+        handleKeydown(e) {
+          if (e.key === 'Escape') router.pop();
+        },
+      });
+    }
     transitioning = false;
     overlay.classList.remove('active');
     await mounted;
@@ -74,5 +81,8 @@ export const router = {
   signal() { return active?.controller.signal; },
   replace(name, props) { return navigate(name, props, 'replace'); },
   push(name, props) { return navigate(name, props, 'push'); },
-  pop() { return navigate(history.at(-1) ?? 'main-menu', {}, 'pop'); },
+  pop() {
+    if (active && !active.ready) return this.replace('main-menu');
+    return navigate(history.at(-1) ?? 'main-menu', {}, 'pop');
+  },
 };

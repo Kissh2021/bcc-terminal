@@ -1,3 +1,4 @@
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { bookFromNotes, normalizeBook } from './model.js';
 
 // Keep an unsaved book alive across route changes, even when disk writes fail.
@@ -31,6 +32,32 @@ export function loadBook(disk = localStorage) {
 
 export function hasUnsavedNotes() {
   return Boolean(pending);
+}
+
+// A quota error can outlive the notes view. Keep the guard installed across navigation.
+export function installSaveGuard() {
+  const trySave = () => {
+    if (!pending) return true;
+    try {
+      saveBook(pending);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  window.addEventListener('beforeunload', event => {
+    if (!trySave()) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
+  if (window.__TAURI_INTERNALS__) {
+    getCurrentWindow().onCloseRequested(event => {
+      if (!trySave() && !window.confirm('Notes non enregistrées. Quitter et perdre les modifications ?')) {
+        event.preventDefault();
+      }
+    }).catch(error => console.warn('Protection de fermeture indisponible', error));
+  }
 }
 
 export function createWriter(book, notify, disk = localStorage) {

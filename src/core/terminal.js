@@ -2,7 +2,6 @@ import { commandDispatcher } from './commandDispatcher.js';
 import { outputRenderer } from './outputRenderer.js';
 import { session } from './session.js';
 import { vfs } from './vfs.js';
-import { focusManager } from './focusManager.js';
 import { router } from './router.js';
 import { soundManager } from './soundManager.js';
 
@@ -12,6 +11,7 @@ let inputEl = null;
 let historyIndex = -1;
 const history = [];
 let locked = false;
+let running = false;
 
 function addToHistory(cmd) {
   if (!cmd.trim()) return;
@@ -31,34 +31,40 @@ export const terminal = {
       if (e.key === 'Enter') {
         e.preventDefault();
         e.stopPropagation();
-        const input = inputEl.value.trim();
-        inputEl.value = '';
-        historyIndex = -1;
-        if (!input) return;
+        if (running) return;
+        running = true;
+        try {
+          const input = inputEl.value.trim();
+          inputEl.value = '';
+          historyIndex = -1;
+          if (!input) return;
 
-        soundManager.playConfirm();
-        addToHistory(input);
+          soundManager.playConfirm();
+          addToHistory(input);
 
-        // Switch to terminal output view FIRST (await so outputEl is ready)
-        if (router.current() !== 'terminal-output') {
-          if (!await router.push('terminal-output')) return;
-        }
+          // Switch to terminal output view FIRST (await so outputEl is ready)
+          if (router.current() !== 'terminal-output') {
+            if (!await router.push('terminal-output')) return;
+          }
 
-        // Echo the input (après navigation, outputEl est le bon)
-        outputRenderer.printLine(`> ${input}`, 'prompt');
+          // Echo the input (après navigation, outputEl est le bon)
+          outputRenderer.printLine(`> ${input}`, 'prompt');
 
-        await commandDispatcher.dispatch(input, {
-          outputRenderer,
-          session,
-          vfs,
-          router,
-          terminal: this,
-        });
+          await commandDispatcher.dispatch(input, {
+            outputRenderer,
+            session,
+            vfs,
+            router,
+            terminal: this,
+          });
 
-        // Refocus input after async command completes,
-        // but not if an overlay (doc-viewer) grabbed focusManager in the meantime
-        if (router.current() === 'terminal-output' && inputEl && !locked && !document.getElementById('doc-viewer-overlay')) {
-          inputEl.focus();
+          // Refocus input after async command completes,
+          // but not if an overlay (doc-viewer) grabbed focusManager in the meantime
+          if (router.current() === 'terminal-output' && inputEl && !locked && !document.getElementById('doc-viewer-overlay')) {
+            inputEl.focus();
+          }
+        } finally {
+          running = false;
         }
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();

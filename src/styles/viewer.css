@@ -1,4 +1,4 @@
-#doc-viewer-overlay {
+#doc-viewer-overlay, .doc-viewer-exit {
   position: absolute;
   inset: 0;
   z-index: 500;
@@ -14,7 +14,8 @@
   to   { opacity: 1; }
 }
 
-#doc-viewer-overlay.closing {
+.doc-viewer-exit.closing {
+  pointer-events: none;
   animation: viewer-out 0.18s ease forwards;
 }
 @keyframes viewer-out {

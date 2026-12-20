@@ -59,10 +59,15 @@ export function updateNotesLoader(message) {
   if (el) el.textContent = message;
 }
 
-export function hideNotesLoader() {
+export function hideNotesLoader(success = true) {
   if (!loaderEl) return;
 
   clearInterval(tickInterval);
+  if (!success) {
+    loaderEl.remove();
+    loaderEl = null;
+    return;
+  }
   tickInterval = null;
 
   // Fill remaining segments

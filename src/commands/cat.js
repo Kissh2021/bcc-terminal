@@ -1,6 +1,4 @@
-import { documents } from '../services/documents.js';
-
-import { showGithubLoader, hideGithubLoader } from '../ui/GithubLoader.js';
+import { loadDocument } from '../ui/loadDocument.js';
 
 export default {
   name: 'cat',
@@ -20,30 +18,13 @@ export default {
     }
 
     const signal = router.signal();
-    const isRemote = typeof result.content === 'string' && result.content.startsWith('__GITHUB__:');
-
     let content;
-    if (isRemote) {
-      showGithubLoader('RÉCUPÉRATION DU DOCUMENT…');
-      const [resolved] = await Promise.allSettled([
-        documents.resolve(result.content, signal),
-        new Promise(r => setTimeout(r, 400)), // minimum 400ms
-      ]);
-      hideGithubLoader();
-      if (resolved.status === 'rejected') {
-        outputRenderer.printLine(`ERREUR CHARGEMENT : ${resolved.reason?.message}`, 'error');
-        return;
-      }
-      content = resolved.value;
-    } else {
-      try {
-        content = await documents.resolve(result.content, signal);
-      } catch (err) {
-        outputRenderer.printLine(`ERREUR CHARGEMENT : ${err.message}`, 'error');
-        return;
-      }
+    try {
+      content = await loadDocument(result, signal);
+    } catch (error) {
+      if (!signal?.aborted) outputRenderer.printLine(error.message, 'error');
+      return;
     }
-
     if (signal?.aborted) return;
     if (result.isMarkdown) {
       document.dispatchEvent(new CustomEvent('bcc:open-viewer', {

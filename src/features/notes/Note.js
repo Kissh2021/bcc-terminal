@@ -126,7 +126,7 @@ export function createNoteEl(noteData, onUpdate, onDelete, getSelection, dragOpt
     const maxW = noteData.w - 20;
     let w = width, h = height;
     if (w > maxW) { h = h * (maxW / w); w = maxW; }
-    const imgBlock = { type: 'image', dataUrl, width: Math.round(w), height: Math.round(h) };
+    const imgBlock = { type: 'image', dataUrl, width: Math.round(w), height: Math.max(1, Math.round(h)) };
     const newText  = { type: 'text', value: '' };
     noteData.blocks.splice(afterIdx + 1, 0, imgBlock, newText);
     onUpdate();
@@ -249,7 +249,7 @@ export function createNoteEl(noteData, onUpdate, onDelete, getSelection, dragOpt
           function onMove(ev) {
             const newW = Math.max(50, startW + (ev.clientX - startX));
             block.width  = Math.round(newW);
-            block.height = Math.round(newW * ratio);
+            block.height = Math.max(1, Math.round(newW * ratio));
             img.style.width  = block.width + 'px';
             img.style.height = block.height + 'px';
           }

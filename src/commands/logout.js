@@ -14,6 +14,7 @@ export default {
     soundManager.playLogout();
     outputRenderer.printLine(`Session fermée — Au revoir, ${user.username.toUpperCase()}`, 'dim');
     document.dispatchEvent(new CustomEvent('bcc:session-changed'));
-    setTimeout(() => router.replace('main-menu'), 600);
+    const signal = router.signal();
+    setTimeout(() => { if (!signal.aborted) router.replace('main-menu'); }, 600);
   },
 };

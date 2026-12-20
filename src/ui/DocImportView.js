@@ -4,7 +4,6 @@ import { focusManager }             from '../core/focusManager.js';
 import { router }                   from '../core/router.js';
 import { soundManager }             from '../core/soundManager.js';
 import { session }                  from '../core/session.js';
-import { getEditDoc, clearEditDoc } from '../utils/docImportState.js';
 import { connectAdmin, getAdminToken, clearAdminToken } from '../services/accounts.js';
 import { ACCESS_OPTIONS } from '../utils/customDocs.js';
 
@@ -24,15 +23,14 @@ function canAccess() {
 
 // ── Mount ──────────────────────────────────────────────────────────────────
 
-export function mountDocImportView(container, { signal }) {
+export function mountDocImportView(container, { signal, doc }) {
   let revision = 0;
   const view = document.createElement('div');
   view.className = 'doc-import-view';
   container.appendChild(view);
 
   // État édition — peut être pré-rempli depuis DocumentList
-  let editingDoc  = getEditDoc() ?? null;
-  clearEditDoc();
+  let editingDoc = doc ?? null;
 
   // ── Accès refusé ─────────────────────────────────────────────────────────
 
@@ -100,7 +98,7 @@ export function mountDocImportView(container, { signal }) {
     try {
       index = await documents.list({ token: adminToken, signal });
       if (editingDoc) {
-        prefillContent = await documents.read(editingDoc.githubPath, { token: adminToken, signal });
+        prefillContent = await documents.readDocument(editingDoc, { token: adminToken, signal });
       }
     } catch (error) {
       if (signal.aborted || request !== revision) return;

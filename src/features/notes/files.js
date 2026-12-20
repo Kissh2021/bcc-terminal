@@ -21,6 +21,7 @@ export async function exportNotes(data) {
     await writeTextFile(path, text);
     return true;
   } catch (error) {
+    hideNotesLoader(false);
     alert('Échec de l’export — ' + (error.message || error));
     return false;
   } finally {
@@ -39,6 +40,7 @@ export function importNotes(onSuccess, onError) {
     try {
       onSuccess(parseBackup(await file.text()));
     } catch (error) {
+      hideNotesLoader(false);
       onError(error.message);
     } finally {
       hideNotesLoader();

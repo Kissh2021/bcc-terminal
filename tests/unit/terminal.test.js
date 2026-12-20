@@ -16,3 +16,9 @@ test('commande, chemin avec guillemets, retour et erreur sans changement de doss
   await run('cd ..');
   expect(vfs.cwd()).toBe('/');
 });
+
+test('les commandes tiennent compte de l’accès au dossier parent', () => {
+  expect(vfs.ls('archives').error).toMatch(/REFUSÉ/);
+  expect(vfs.cd('archives')).toMatch(/REFUSÉ/);
+  expect(vfs.cwd()).toBe('/');
+});

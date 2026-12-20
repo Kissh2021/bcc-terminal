@@ -76,3 +76,96 @@ test('stockage saturé, alerte puis récupération sans recharger', async ({page
   await expect(page.locator('.notes-warning')).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(localStorage['bcc_notes-data']).pages[0].notes.length)).toBe(1);
 });
+
+test('une sauvegarde restaure les pages et les liens sans écraser les notes locales', async ({page}) => {
+  await page.locator('[data-id="notes"]').click();
+  await page.locator('#notes-new').click();
+  await page.locator('.note-textarea').fill('locale');
+  const input = page.waitForEvent('filechooser');
+  await page.locator('#notes-import').click();
+  const book = {version:3, activePageId:'a', pages:[{
+    id:'a', name:'Enquête', notes:[
+      {id:'1',content:'départ',x:10,y:15}, {id:'2',content:'suite',x:300,y:15},
+    ], connections:[{id:'l',fromId:'1',toId:'2',waypoints:[{x:100,y:80}]}],
+  }]};
+  await (await input).setFiles({name:'test.bccnotes', mimeType:'application/json',buffer:Buffer.from(JSON.stringify(book))});
+  await expect(page.locator('.notes-page-tab')).toHaveCount(2);
+  await expect(page.locator('.note-textarea')).toHaveCount(2);
+  await expect(page.locator('.connections-svg path').first()).toBeAttached();
+  await page.locator('.notes-page-tab').first().click();
+  await expect(page.locator('.note-textarea')).toHaveValue('locale');
+});
+
+test('archives, rendu Markdown et retour du clavier', async ({page}) => {
+  const item = {id:'a', filename:'rapport.md', folder:'home', githubPath:'home/rapport.md',
+    allowedGroups:null, accessKey:'public', isMarkdown:true};
+  await page.route('https://api.github.com/**', route => {
+    const text = route.request().url().endsWith('_index.json') ? JSON.stringify([item]) : '# Chronologie';
+    return route.fulfill({ json:{sha:'revision',encoding:'base64',content:Buffer.from(text).toString('base64')} });
+  });
+  await page.locator('[data-id="documents"]').click();
+  await page.getByText('rapport.md',{exact:true}).click();
+  await expect(page.locator('.doc-content h1')).toHaveText('Chronologie');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#doc-viewer-overlay')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-id="notes"]')).toBeVisible();
+});
+
+test('sortir pendant la lecture des archives annule le montage', async ({page}) => {
+  await page.route('https://api.github.com/**', async route => {
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    await route.abort().catch(() => {});
+  });
+  await page.locator('[data-id="documents"]').click();
+  await expect(page.locator('.github-loader')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-id="notes"]')).toBeVisible();
+  await page.waitForTimeout(1400);
+  await page.keyboard.press('2');
+  await expect(page.locator('#notes-view')).toBeVisible();
+  await expect(page.locator('.github-loader')).toHaveCount(0);
+});
+
+test('quitter un prompt annule la saisie masquée', async ({page}) => {
+  const terminal = page.locator('#terminal-input');
+  await terminal.fill('login test');
+  await terminal.press('Enter');
+  await expect(terminal).toHaveAttribute('type','password');
+  await terminal.fill('valeur fictive');
+  await page.locator('#header-btn-home').click();
+  await expect(terminal).toHaveAttribute('type','text');
+  await expect(terminal).toHaveValue('');
+});
+
+test('compte MJ, jeton temporaire et préparation d’un renommage interrompu', async ({page}) => {
+  const item = {id:'a', filename:'rapport.md', folder:'home', githubPath:'home/rapport.md',
+    allowedGroups:null, accessKey:'public', isMarkdown:true};
+  await page.route('https://api.github.com/**', route => {
+    const url = route.request().url();
+    if (url.endsWith('/commits/main')) return route.fulfill({ status:503, json:{} });
+    if (url.endsWith('/bcc-docs')) return route.fulfill({ json:{default_branch:'main'} });
+    const text = url.endsWith('_index.json') ? JSON.stringify([item]) : '# Chronologie';
+    return route.fulfill({ json:{sha:'revision',encoding:'base64',content:Buffer.from(text).toString('base64')} });
+  });
+  await page.evaluate(async () => {
+    const {auth} = await import('/src/services/auth.js');
+    auth.login = async () => ({id:'1',username:'MJ',group:'admin'});
+  });
+  await page.locator('[data-id="profile"]').click();
+  await page.locator('[data-action="login"]').click();
+  await page.locator('#content input[type="text"]').fill('MJ');
+  const password = page.locator('#content input[type="password"]');
+  await password.fill('fictif');
+  await password.press('Enter');
+  await page.locator('[data-id="doc-import"]').click();
+  await page.locator('#di-token-input').fill('fictif');
+  await page.locator('#di-token-submit').click();
+  await page.locator('.di-doc-edit').click();
+  await expect(page.locator('#di-content')).toHaveValue('# Chronologie');
+  await page.locator('#di-filename').fill('nouveau.md');
+  await page.locator('#di-submit').click();
+  await expect(page.locator('#di-feedback')).toContainText('503');
+  await expect(page.locator('#di-content')).toHaveValue('# Chronologie');
+  expect(await page.evaluate(() => localStorage.getItem('bcc_github-admin-token'))).toBeNull();
+});

@@ -12,7 +12,7 @@
  *   children?: { [name]: Node }       // répertoires uniquement
  * }
  *
- * Les documents sont chargés dynamiquement depuis GitHub (githubDocs.js).
+ * Les documents sont chargés dynamiquement depuis GitHub (services/documents.js).
  */
 export const filesystem = {
   type: 'dir',

@@ -7,9 +7,13 @@ export default {
   description: 'Lister le contenu d\'un répertoire',
   usage: 'ls [chemin]',
   secret: false,
-  async handler(args, { outputRenderer, vfs }) {
+  async handler(args, { outputRenderer, vfs, router }) {
     showGithubLoader('RÉCUPÉRATION DES DOCUMENTS…');
-    await documents.sync();
+    const signal = router.signal();
+    signal.addEventListener('abort', hideGithubLoader, { once: true });
+    await documents.sync(signal);
+    if (signal.aborted) return;
+    signal.removeEventListener('abort', hideGithubLoader);
     hideGithubLoader();
 
     const result = vfs.ls(args[0]);

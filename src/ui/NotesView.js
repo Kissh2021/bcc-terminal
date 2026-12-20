@@ -111,10 +111,6 @@ export function mountNotesView(container, { signal = new AbortController().signa
   const writer = createWriter(data, ok => { warning.hidden = ok; });
   warning.onclick = writer.flush;
   window.addEventListener('pagehide', writer.finish, { signal });
-  window.addEventListener('beforeunload', event => {
-    writer.finish();
-    if (hasUnsavedNotes()) event.preventDefault();
-  }, { signal });
   signal.addEventListener('abort', writer.finish, { once: true });
 
   function persist() {

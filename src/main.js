@@ -1,3 +1,5 @@
+import { mountErrors, reportError } from './services/errors.js';
+import { installSaveGuard } from './features/notes/repository.js';
 import { documents } from './services/documents.js';
 // ── Styles ──────────────────────────────────────────────────────────────────
 import './styles/base.css';
@@ -15,8 +17,8 @@ import './styles/docimport.css';
 // ── Core ─────────────────────────────────────────────────────────────────────
 import { storage }           from './utils/storage.js';
 import { applyCrtIntensity, getCrtIntensity } from './utils/crtIntensity.js';
-import { commandRegistry }   from './core/commandRegistry.js';
 import { session }           from './core/session.js';
+import { vfs } from './core/vfs.js';
 import { router }            from './core/router.js';
 import { outputRenderer }    from './core/outputRenderer.js';
 import { soundManager }      from './core/soundManager.js';
@@ -42,18 +44,15 @@ import { mountAccountsView }   from './ui/AccountsView.js';
 import { checkForUpdates, checkUpdate } from './utils/updater.js';
 import { getVersion }          from '@tauri-apps/api/app';
 import { getCurrentWindow }    from '@tauri-apps/api/window';
-import { openDocumentViewer, closeDocumentViewer } from './ui/DocumentViewer.js';
+import { openDocumentViewer } from './ui/DocumentViewer.js';
 import { filesystem }          from './data/filesystem.js';
 import { injectCustomDocs }    from './utils/customDocs.js';
 
 
-// ── Expose globals for commands that need them (avoids circular deps) ─────────
-window.__bcc__ = { storage, commandRegistry };
-
-import { mountErrors, reportError } from './services/errors.js';
-
 async function init() {
   mountErrors();
+  installSaveGuard();
+  document.addEventListener("bcc:session-changed", () => vfs.cd("/"));
   // 0. Lancer la vérification de MAJ immédiatement — en parallèle de tout le reste
   //    pour qu'elle soit (presque certainement) résolue quand l'écran titre s'affiche
   const updatePromise = checkUpdate().catch(err => { console.warn('[updater]', err); return null; });
@@ -75,7 +74,7 @@ async function init() {
   // Restore in parallel with the title sequence.
   const restoration = session.restore();
 
-  // 4b. Inject custom docs (localStorage legacy) + GitHub docs into the VFS
+  // Populate the local tree without blocking the title screen on network I/O.
   injectCustomDocs(filesystem);
   void documents.sync();
 
@@ -105,9 +104,6 @@ async function init() {
     openDocumentViewer(e.detail.content, e.detail.name);
   });
 
-  document.addEventListener('bcc:terminal-message', (e) => {
-    outputRenderer.printLine(e.detail.text, e.detail.cssClass);
-  });
 
   // 8. Boot sequence → then main menu
   await Promise.all([runBootSequence(contentEl, updatePromise), restoration]);

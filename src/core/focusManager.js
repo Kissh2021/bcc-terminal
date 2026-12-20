@@ -7,7 +7,9 @@ export const focusManager = {
    * @param {{ id: string, handleKeydown: Function, focus?: Function }} component
    */
   claim(component) {
-    if (currentOwner && currentOwner.id !== component.id && ['terminal-bar', 'doc-viewer'].includes(component.id)) {
+    const temporary = ['terminal-bar', 'doc-viewer'].includes(component.id);
+    if (!temporary) stack.length = 0;
+    if (temporary && currentOwner && currentOwner.id !== component.id) {
       stack.push(currentOwner);
     }
     currentOwner = component;

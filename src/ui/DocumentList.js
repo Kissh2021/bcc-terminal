@@ -1,3 +1,5 @@
+import { reportError } from '../services/errors.js';
+import { loadDocument } from './loadDocument.js';
 import { escapeHtml } from '../utils/html.js';
 import { getAdminToken } from '../services/accounts.js';
 import { documents } from '../services/documents.js';
@@ -7,11 +9,10 @@ import { focusManager }   from '../core/focusManager.js';
 import { router }         from '../core/router.js';
 import { soundManager }   from '../core/soundManager.js';
 
-import { setEditDoc }     from '../utils/docImportState.js';
 import { showGithubLoader, updateGithubLoader, hideGithubLoader } from '../ui/GithubLoader.js';
 
 export async function mountDocumentList(container, { signal }) {
-  signal.addEventListener("abort", hideGithubLoader, { once: true });
+  signal.addEventListener('abort', hideGithubLoader, { once: true });
   showGithubLoader('RÉCUPÉRATION DES DOCUMENTS…');
   await Promise.allSettled([documents.sync(signal), new Promise(r => setTimeout(r, 700))]);
   if (signal.aborted) return;
@@ -35,8 +36,7 @@ export async function mountDocumentList(container, { signal }) {
           name:       entry.name,
           path:       fullPath,
           restricted: entry.restricted,
-          githubDoc:  entry.githubDoc,
-          githubPath: entry.githubPath,
+          remotePath: entry.remotePath,
         });
       } else if (entry.type === 'dir' && !entry.restricted) {
         collectFiles(fullPath, result);
@@ -65,7 +65,7 @@ export async function mountDocumentList(container, { signal }) {
           <span class="menu-item-key">${f.restricted ? '[■]' : '[ ]'}</span>
           <span class="menu-item-label" style="flex:1">${escapeHtml(f.name)}</span>
           <span class="menu-item-desc">${escapeHtml(f.path)}</span>
-          ${canManage && f.githubDoc && !f.restricted ? `
+          ${canManage && f.remotePath && !f.restricted ? `
             <button class="doc-action-btn doc-edit-btn" data-idx="${i}" title="Modifier">✎</button>
             <button class="doc-action-btn doc-del-btn"  data-idx="${i}" title="Supprimer">✕</button>
           ` : ''}
@@ -85,12 +85,10 @@ export async function mountDocumentList(container, { signal }) {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const file  = allFiles[parseInt(btn.dataset.idx)];
-        const index = documents.cached();
-        const doc   = index.find(d => d.githubPath === file.githubPath);
+        const doc = documents.find(file.remotePath);
         if (!doc) return;
-        setEditDoc(doc);
         soundManager.playNavigate();
-        router.push('doc-import');
+        router.push('doc-import', { doc });
       });
     });
 
@@ -98,8 +96,7 @@ export async function mountDocumentList(container, { signal }) {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const file  = allFiles[parseInt(btn.dataset.idx)];
-        const index = documents.cached();
-        const doc   = index.find(d => d.githubPath === file.githubPath);
+        const doc = documents.find(file.remotePath);
         if (!doc) return;
 
         const adminToken = getAdminToken();
@@ -110,6 +107,7 @@ export async function mountDocumentList(container, { signal }) {
 
         showGithubLoader('SUPPRESSION…');
         const result = await documents.remove(doc, adminToken);
+        if (signal.aborted) return;
         if (result.ok) {
           allFiles.splice(parseInt(btn.dataset.idx), 1);
           if (focusedIdx >= allFiles.length) focusedIdx = Math.max(0, allFiles.length - 1);
@@ -119,6 +117,7 @@ export async function mountDocumentList(container, { signal }) {
           updateGithubLoader(`ERREUR : ${result.error}`);
           await new Promise(r => setTimeout(r, 1200));
         }
+        if (signal.aborted) return;
         hideGithubLoader();
         render();
       });
@@ -128,50 +127,15 @@ export async function mountDocumentList(container, { signal }) {
   async function openFile(idx) {
     const file = allFiles[idx];
     if (!file) return;
-    if (file.restricted) {
-      document.dispatchEvent(new CustomEvent('bcc:terminal-message', {
-        detail: { text: 'ACCÈS REFUSÉ — NIVEAU DE CLEARANCE INSUFFISANT', cssClass: 'error' },
-      }));
-      return;
-    }
     const result = vfs.cat(file.path);
-    if (result.error) {
-      document.dispatchEvent(new CustomEvent('bcc:terminal-message', {
-        detail: { text: result.error, cssClass: 'error' },
-      }));
+    if (result.error) return reportError(result.error);
+    let content;
+    try {
+      content = await loadDocument(result, signal);
+    } catch (error) {
+      if (!signal.aborted) reportError(error);
       return;
     }
-
-    // Loader si contenu distant
-    const isRemote = typeof result.content === 'string' && result.content.startsWith('__GITHUB__:');
-    let content;
-    if (isRemote) {
-      showGithubLoader('CHARGEMENT…');
-      const [resolved] = await Promise.allSettled([
-        documents.resolve(result.content, signal),
-        new Promise(r => setTimeout(r, 400)), // minimum 400ms
-      ]);
-      if (signal.aborted) return;
-      if (resolved.status === 'rejected') {
-        hideGithubLoader();
-        document.dispatchEvent(new CustomEvent('bcc:terminal-message', {
-          detail: { text: `ERREUR CHARGEMENT : ${resolved.reason?.message}`, cssClass: 'error' },
-        }));
-        return;
-      }
-      content = resolved.value;
-      hideGithubLoader();
-    } else {
-      try {
-        content = await documents.resolve(result.content, signal);
-      } catch (err) {
-        document.dispatchEvent(new CustomEvent('bcc:terminal-message', {
-          detail: { text: `ERREUR CHARGEMENT : ${err.message}`, cssClass: 'error' },
-        }));
-        return;
-      }
-    }
-
     if (signal.aborted) return;
     if (result.isMarkdown) {
       document.dispatchEvent(new CustomEvent('bcc:open-viewer', {

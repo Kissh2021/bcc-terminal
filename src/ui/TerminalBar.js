@@ -26,7 +26,6 @@ export function mountTerminalBar(el) {
 
   // Focus terminal on global event
   document.addEventListener('bcc:focus-terminal', () => {
-    inputEl.focus();
     claimFocus();
   });
 
@@ -38,13 +37,18 @@ export function mountTerminalBar(el) {
         inputEl.blur();
         focusManager.release('terminal-bar');
       } else {
-        inputEl.focus();
         claimFocus();
       }
     }
   });
 
-  inputEl.addEventListener('focus', claimFocus);
+  inputEl.addEventListener('focus', () => {
+    if (focusManager.current()?.id === 'doc-viewer') {
+      inputEl.blur();
+    } else if (focusManager.current()?.id !== 'terminal-bar') {
+      claimFocus();
+    }
+  });
 
   // Son à chaque frappe de caractère (pas sur les touches de contrôle)
   inputEl.addEventListener('keydown', (e) => {
