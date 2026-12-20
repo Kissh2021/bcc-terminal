@@ -49,7 +49,10 @@ import { injectGithubDocs }    from './utils/githubDocs.js';
 // ── Expose globals for commands that need them (avoids circular deps) ─────────
 window.__bcc__ = { storage, commandRegistry };
 
+import { mountErrors, reportError } from './services/errors.js';
+
 async function init() {
+  mountErrors();
   // 0. Lancer la vérification de MAJ immédiatement — en parallèle de tout le reste
   //    pour qu'elle soit (presque certainement) résolue quand l'écran titre s'affiche
   const updatePromise = checkUpdate().catch(err => { console.warn('[updater]', err); return null; });
@@ -86,15 +89,15 @@ async function init() {
   const contentEl = document.getElementById('content');
   router.init(contentEl);
 
-  router.register('main-menu',       (el) => mountMainMenu(el));
-  router.register('documents',       (el) => mountDocumentList(el));
-  router.register('profile',         (el) => mountProfileView(el));
-  router.register('settings',        (el) => mountSettingsView(el));
-  router.register('terminal-output', (el) => mountTerminalOutput(el));
-  router.register('login',           (el) => mountLoginView(el));
-  router.register('notes',           (el) => mountNotesView(el));
-  router.register('doc-import',     (el) => mountDocImportView(el));
-  router.register('accounts',       (el) => mountAccountsView(el));
+  router.register('main-menu',       mountMainMenu);
+  router.register('documents',       mountDocumentList);
+  router.register('profile',         mountProfileView);
+  router.register('settings',        mountSettingsView);
+  router.register('terminal-output', mountTerminalOutput);
+  router.register('login',           mountLoginView);
+  router.register('notes',           mountNotesView);
+  router.register('doc-import',     mountDocImportView);
+  router.register('accounts',       mountAccountsView);
 
   // 7. Global event listeners
   document.addEventListener('bcc:open-viewer', (e) => {
@@ -119,4 +122,4 @@ async function init() {
   checkForUpdates((text, cssClass) => outputRenderer.printLine(text, cssClass));
 }
 
-init();
+init().catch(reportError);

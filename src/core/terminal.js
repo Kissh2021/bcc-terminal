@@ -41,7 +41,7 @@ export const terminal = {
 
         // Switch to terminal output view FIRST (await so outputEl is ready)
         if (router.current() !== 'terminal-output') {
-          await router.push('terminal-output');
+          if (!await router.push('terminal-output')) return;
         }
 
         // Echo the input (après navigation, outputEl est le bon)
@@ -57,7 +57,7 @@ export const terminal = {
 
         // Refocus input after async command completes,
         // but not if an overlay (doc-viewer) grabbed focusManager in the meantime
-        if (inputEl && !locked && !document.getElementById('doc-viewer-overlay')) {
+        if (router.current() === 'terminal-output' && inputEl && !locked && !document.getElementById('doc-viewer-overlay')) {
           inputEl.focus();
         }
       } else if (e.key === 'ArrowUp') {

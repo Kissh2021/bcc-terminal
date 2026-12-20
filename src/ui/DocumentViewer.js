@@ -17,7 +17,7 @@ export function openDocumentViewer(content, name) {
   overlayEl.innerHTML = `
     <div class="doc-viewer-window">
       <div class="doc-viewer-header">
-        <span class="doc-viewer-title">${name.toUpperCase()}</span>
+        <span class="doc-viewer-title"></span>
         <button class="doc-viewer-close" title="Fermer (\u00c9chap)">\u2715</button>
       </div>
       <div class="doc-viewer-body">
@@ -26,6 +26,7 @@ export function openDocumentViewer(content, name) {
     </div>
   `;
 
+  overlayEl.querySelector('.doc-viewer-title').textContent = name.toUpperCase();
   const html = DOMPurify.sanitize(marked.parse(content));
   overlayEl.querySelector('.doc-content').innerHTML = html;
 
@@ -60,10 +61,12 @@ export function openDocumentViewer(content, name) {
 export function closeDocumentViewer() {
   if (!overlayEl) return;
   soundManager.playClose();
-  overlayEl.classList.add('closing');
+  const closing = overlayEl;
+  overlayEl = null;
+  closing.removeAttribute('id');
+  closing.classList.add('closing');
+  focusManager.release('doc-viewer');
   setTimeout(() => {
-    overlayEl?.remove();
-    overlayEl = null;
-    focusManager.release();
+    closing.remove();
   }, 200);
 }

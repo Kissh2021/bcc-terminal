@@ -31,11 +31,11 @@ export function mountTerminalBar(el) {
 
   // Tab key: toggle focus
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') {
+    if (e.key === 'Tab' && focusManager.current()?.id !== 'doc-viewer') {
       e.preventDefault();
       if (document.activeElement === inputEl) {
         inputEl.blur();
-        focusManager.release();
+        focusManager.release('terminal-bar');
       } else {
         inputEl.focus();
         claimFocus();

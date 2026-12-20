@@ -51,6 +51,7 @@ export function updateGithubLoader(message) {
 
 export function hideGithubLoader() {
   if (!loaderEl) return;
+  const closing = loaderEl;
 
   // Arrête les sons et la fausse progression
   clearInterval(tickInterval);
@@ -60,16 +61,12 @@ export function hideGithubLoader() {
 
   // Complète la barre à 100% puis ferme
   _setProgress(100);
+  loaderEl = null;
   soundManager.playLoadDone();
 
   setTimeout(() => {
-    if (!loaderEl) return;
-    loaderEl.classList.add('closing');
-    setTimeout(() => {
-      loaderEl?.remove();
-      loaderEl   = null;
-      currentPct = 0;
-    }, 220);
+    closing.classList.add('closing');
+    setTimeout(() => closing.remove(), 220);
   }, 200);
 }
 

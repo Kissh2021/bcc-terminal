@@ -7,9 +7,11 @@ import { resolveContent, getCachedIndex, deleteGithubDoc, ejectSingleGithubDoc, 
 import { setEditDoc }     from '../utils/docImportState.js';
 import { showGithubLoader, updateGithubLoader, hideGithubLoader } from '../ui/GithubLoader.js';
 
-export async function mountDocumentList(container) {
+export async function mountDocumentList(container, { signal }) {
+  signal.addEventListener("abort", hideGithubLoader, { once: true });
   showGithubLoader('RÉCUPÉRATION DES DOCUMENTS…');
   await Promise.allSettled([injectGithubDocs(), new Promise(r => setTimeout(r, 700))]);
+  if (signal.aborted) return;
   hideGithubLoader();
 
   const allFiles = [];
@@ -147,6 +149,7 @@ export async function mountDocumentList(container) {
         resolveContent(result.content),
         new Promise(r => setTimeout(r, 400)), // minimum 400ms
       ]);
+      if (signal.aborted) return;
       if (resolved.status === 'rejected') {
         hideGithubLoader();
         document.dispatchEvent(new CustomEvent('bcc:terminal-message', {
@@ -167,6 +170,7 @@ export async function mountDocumentList(container) {
       }
     }
 
+    if (signal.aborted) return;
     if (result.isMarkdown) {
       document.dispatchEvent(new CustomEvent('bcc:open-viewer', {
         detail: { content, name: result.name },
@@ -174,8 +178,7 @@ export async function mountDocumentList(container) {
     } else {
       soundManager.playOpen();
       soundManager.playNavigate();
-      router.push('terminal-output');
-      setTimeout(() => {
+      if (await router.push('terminal-output')) {
         document.dispatchEvent(new CustomEvent('bcc:print-lines', {
           detail: {
             lines: [
@@ -185,7 +188,7 @@ export async function mountDocumentList(container) {
             ],
           },
         }));
-      }, 250);
+      }
     }
   }
 

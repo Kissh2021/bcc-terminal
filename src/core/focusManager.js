@@ -7,14 +7,20 @@ export const focusManager = {
    * @param {{ id: string, handleKeydown: Function, focus?: Function }} component
    */
   claim(component) {
-    if (currentOwner && currentOwner.id !== component.id) {
+    if (currentOwner && currentOwner.id !== component.id && ['terminal-bar', 'doc-viewer'].includes(component.id)) {
       stack.push(currentOwner);
     }
     currentOwner = component;
     if (component.focus) component.focus();
   },
 
-  release() {
+  reset() {
+    currentOwner = null;
+    stack.length = 0;
+  },
+
+  release(id) {
+    if (id && currentOwner?.id !== id) return;
     currentOwner = stack.pop() ?? null;
     if (currentOwner?.focus) currentOwner.focus();
   },
@@ -29,7 +35,7 @@ export const focusManager = {
    */
   dispatch(e) {
     // Global shortcuts
-    if ((e.key === ':' || e.key === '`') && !isInputFocused()) {
+    if (currentOwner?.id !== 'doc-viewer' && (e.key === ':' || e.key === '`') && !isInputFocused()) {
       e.preventDefault();
       // Signal terminal bar to claim focus
       document.dispatchEvent(new CustomEvent('bcc:focus-terminal'));

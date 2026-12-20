@@ -1,81 +1,78 @@
-const VIEWS = {};
-let currentView = null;
-let contentEl = null;
-const viewStack = [];
-let transitioning = false;
-let transitionEl = null;
+import { focusManager } from './focusManager.js';
+import { reportError } from '../services/errors.js';
+
+const views = new Map();
+const history = [];
+let content, overlay, active, transitioning;
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function notify() {
+  document.dispatchEvent(new CustomEvent('bcc:route-changed', { detail: { view: active.name } }));
+}
+
+async function navigate(name, props, mode) {
+  if (!views.has(name) || transitioning || active?.name === name) return false;
+  transitioning = true;
+  const previous = active;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const host = document.createElement('div');
+  host.style.display = 'contents';
+  overlay.classList.add('active');
+  try {
+    await delay(180);
+    previous?.controller.abort();
+    focusManager.reset();
+    content.replaceChildren(overlay, host);
+    active = { name, controller };
+    // A slow view may be left while it loads. It owns only its detached host.
+    const mounted = Promise.resolve(views.get(name)(host, { ...props, signal }));
+    if (!focusManager.current()) focusManager.claim({ id: 'loading', handleKeydown(e) { if (e.key === 'Escape') router.pop(); } });
+    transitioning = false;
+    overlay.classList.remove('active');
+    await mounted;
+    if (signal.aborted) return false;
+    if (mode === 'push' && previous?.ready) history.push(previous.name);
+    if (mode === 'pop') history.pop();
+    if (mode === 'replace') history.length = 0;
+    active.ready = true;
+    notify();
+    return true;
+  } catch (error) {
+    if (signal.aborted) return false;
+    controller.abort();
+    focusManager.reset();
+    active = { name: 'error', controller };
+    const button = document.createElement('button');
+    button.className = 'menu-item';
+    button.textContent = 'Échec du chargement — Retour à l’accueil (Échap)';
+    button.onclick = () => router.replace('main-menu');
+    host.replaceChildren(button);
+    focusManager.claim({ id: 'error', handleKeydown(e) {
+      if (e.key === 'Escape') button.click();
+    } });
+    reportError(error);
+    notify();
+    return false;
+  } finally {
+    if (active?.controller === controller) {
+      transitioning = false;
+      overlay.classList.remove('active');
+    }
+  }
+}
 
 export const router = {
-  init(contentElement) {
-    contentEl = contentElement;
-
-    // Create transition overlay
-    transitionEl = document.createElement('div');
-    transitionEl.className = 'view-transition';
-    contentEl.appendChild(transitionEl);
+  init(element) {
+    content = element;
+    overlay = document.createElement('div');
+    overlay.className = 'view-transition';
+    content.appendChild(overlay);
   },
-
-  register(name, mountFn) {
-    VIEWS[name] = mountFn;
-  },
-
-  current() {
-    return currentView;
-  },
-
-  async replace(name, props = {}) {
-    await this._navigate(name, props, false);
-  },
-
-  async push(name, props = {}) {
-    if (currentView && name !== currentView) viewStack.push(currentView);
-    await this._navigate(name, props, true);
-  },
-
-  async pop() {
-    const prev = viewStack.pop();
-    if (prev) {
-      await this._navigate(prev, {}, false);
-    }
-  },
-
-  async _navigate(name, props, _pushStack) {
-    if (transitioning || name === currentView) return;
-    if (!VIEWS[name]) {
-      console.warn(`Router: view "${name}" not registered`);
-      return;
-    }
-
-    transitioning = true;
-
-    // Fade out
-    if (transitionEl) {
-      transitionEl.classList.add('active');
-      await delay(180);
-    }
-
-    // Clear content (except transition overlay)
-    [...contentEl.children].forEach(child => {
-      if (child !== transitionEl) child.remove();
-    });
-
-    // Mount new view
-    currentView = name;
-    VIEWS[name](contentEl, props);
-
-    // Fade in
-    if (transitionEl) {
-      await delay(20);
-      transitionEl.classList.remove('active');
-    }
-
-    transitioning = false;
-
-    // Notify UI components that the active view changed
-    document.dispatchEvent(new CustomEvent('bcc:route-changed', { detail: { view: name } }));
-  },
+  register(name, mount) { views.set(name, mount); },
+  current() { return active?.name ?? null; },
+  signal() { return active?.controller.signal; },
+  replace(name, props) { return navigate(name, props, 'replace'); },
+  push(name, props) { return navigate(name, props, 'push'); },
+  pop() { return navigate(history.at(-1) ?? 'main-menu', {}, 'pop'); },
 };
-
-function delay(ms) {
-  return new Promise(r => setTimeout(r, ms));
-}
