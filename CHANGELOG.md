@@ -1,5 +1,14 @@
 # Historique des modifications
 
+## Phase 0 — non publiée
+
+- Sauvegarde complète des notes au format v3 et conservation de l’import v1/v2.
+- Alerte de stockage, nouvelle tentative, vérification des migrations et protection à la fermeture.
+- Navigation annulable, récupération sur erreur et rétablissement du clavier.
+- Publication groupée des fichiers et de leur index, gestion des conflits et service commun de lecture.
+- Jeton administrateur limité à la session. Mode public en cas de panne de restauration.
+- Tests Vitest, Chromium et Rust exécutés dans GitHub Actions.
+
 ## 0.3.3 — 14 octobre 2026
 
 - Restauration du logo BCC ASCII historique et de son animation dans la séquence BIOS.

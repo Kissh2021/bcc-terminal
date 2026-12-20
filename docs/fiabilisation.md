@@ -1,4 +1,6 @@
-# BCC Terminal — fiabilisation avant la messagerie
+# BCC Terminal — diagnostic initial avant la phase 0
+
+> Ce rapport décrit la version antérieure. Consulter [l’architecture actuelle](../ARCHITECTURE.md) et les [tests](../tests/) pour les corrections.
 
 État étudié au commit `8358b87` (0.3.3). Ce document propose un ordre de travail. Aucun correctif applicatif n’est inclus.
 

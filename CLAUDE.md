@@ -61,17 +61,9 @@ Toute commande qui doit attendre une saisie utilisateur (ex : login, accounts) d
 Cette fonction utilise la phase capture + `stopImmediatePropagation` pour intercepter l'Entrée
 avant le handler du terminal, évitant ainsi le double-dispatch ("commande inconnue").
 
-### FocusManager — règles critiques
-- `focusManager.claim(component)` empile le propriétaire précédent → `release()` le restaure.
-- **Ne jamais appeler `inputEl.focus()` de manière programmatique si un overlay est ouvert.**
-  Dans `terminal.js`, le refocus post-commande est conditionné à l'absence de `#doc-viewer-overlay`.
-- `claimFocus()` dans `TerminalBar` est déclenché uniquement sur interaction utilisateur
-  (raccourci `:` / Tab), jamais sur focus programmatique, pour éviter d'écraser un overlay actif.
+### Navigation et focus
 
-### Router — navigation
-- `router.push(view)` empile la vue courante → `router.pop()` y revient.
-- `router.replace(view)` remplace sans empiler (utilisé pour l'accueil, pas de retour arrière).
-- Le router émet `bcc:route-changed` après chaque navigation → le Header écoute pour mettre à jour ses boutons contextuels.
+Voir `ARCHITECTURE.md`. Une vue dispose de son propre conteneur et de son signal d’annulation. Le terminal et le lecteur sont les deux propriétaires temporaires du clavier. Le montage d’une page remplace le propriétaire précédent. La navigation émet `bcc:route-changed` après validation.
 
 ### Header — boutons de navigation contextuels
 - **← ACCUEIL** : `router.replace('main-menu')` — visible sur toutes les vues sauf main-menu.
@@ -79,7 +71,7 @@ avant le handler du terminal, évitant ainsi le double-dispatch ("commande incon
 - Le Header se re-rend sur `bcc:session-changed` ET `bcc:route-changed`.
 
 ### Notes — canvas infini (NotesView)
-- **Modèle de données** : `notes-data` → `{ activePageId, pages: [{ id, name, notes, panX, panY }] }`
+- **Modèle de données** : `notes-data` → `{ activePageId, pages: [{ id, name, notes, connections, panX, panY }] }`
   - Chaque note a un tableau `blocks: [{type:'text', value:''}, {type:'image', dataUrl, width, height}, ...]`
   - Migration automatique : `content` string → `blocks: [{type:'text', value: content}]`
   - Migration automatique depuis l'ancien format `notes` (tableau plat) → PAGE 1.
@@ -108,7 +100,7 @@ avant le handler du terminal, évitant ainsi le double-dispatch ("commande incon
 - **Multi-drag** : `makeDraggable` accepte un callback `getSelection(noteId)` défini dans `mountNotesView`.
   Si la note draguée est dans `selectedIds` → toutes les notes sélectionnées bougent ensemble (delta depuis positions initiales).
   Sinon → drag de la note seule. `createNoteEl` et `addNote` passent le callback.
-- **Reset vue** : bouton `⌖ VUE` dans la toolbar → remet `page.panX = 0, page.panY = 0` + `applyPan()`.
+- **Reset vue** : bouton `⌖ VUE` dans la toolbar → recentre l’origine.
 - **Rubber-band** : coordonnées converties en world-space en soustrayant le pan
   (`e.clientX - canvasRect.left - page.panX`).
 - **Drag des notes** : formule `noteData.x = e.clientX - startX` — intègre naturellement le pan
@@ -125,38 +117,14 @@ avant le handler du terminal, évitant ainsi le double-dispatch ("commande incon
 - **Déplacement** : boutons ↑/↓ (hover) pour réordonner les blocs dans `blocks[]`.
 - **Suppression** : bouton ✕ (hover). Les blocs texte adjacents sont fusionnés (`mergeAdjacentTextBlocks`).
 - **Single-text mode** : quand un seul bloc texte sans image → le textarea reprend `flex: 1` (comportement original).
-- **Helpers** : `readImageFile(file)` → Promise<{dataUrl, width, height}>, `migrateNoteBlocks(note)`, `mergeAdjacentTextBlocks(blocks)`.
+- **Helpers** : `readImageFile(file)` → Promise<{dataUrl, width, height}>, `normalizeNotes(notes)`, `mergeAdjacentTextBlocks(blocks)`.
 - **Stockage** : images en base64 dans localStorage. Attention à la limite ~5-10MB.
 
-### Notes — export/import .bccnotes
-- **Format** : fichier `.bccnotes` = JSON (version 2) contenant les notes avec images en base64.
-- **Import** : accepte `.bccnotes` ET `.json` (rétrocompat). Les notes v1 (`content` string) sont migrées automatiquement.
-- **Export** : boîte de dialogue Tauri (`@tauri-apps/plugin-dialog` → `save()`) pour choisir l'emplacement.
-  Écriture via `@tauri-apps/plugin-fs` → `writeTextFile()`.
-- **NotesLoader** (`src/ui/NotesLoader.js`) : animation de chargement dédiée (barre à segments + spinner),
-  distincte du GithubLoader. Temps minimum 800ms. Sons dédiés : `playNoteTick()` + `playNoteDone()`.
-- **Plugins Tauri requis** : `tauri-plugin-dialog`, `tauri-plugin-fs` (+ permissions dans `capabilities/default.json`).
+### Notes et documents
 
-### Notes — pan initial centré
-- `makePage` initialise `panX: null, panY: null` (pas `0`).
-- Dans `renderPage()`, si `panX === null` → `panX = canvas.offsetWidth/2, panY = canvas.offsetHeight/2`.
-- Migration : les pages sauvegardées avec `panX === 0 && panY === 0` sont remises à `null` au chargement.
-- Cela garantit que le repère origine est centré à l'écran par défaut, sans écraser un pan utilisateur à `(0,0)`.
+Le modèle, le stockage, l’import et le rendu des notes sont répartis dans `src/features/notes/`. Les fichiers complets utilisent la version 3 et les sélections la version 2. Un pan nul explicite est conservé. Voir `DOCUMENTATION.md` pour la récupération des données.
 
-### Documents GitHub (githubDocs.js)
-- Les documents sont stockés dans le repo privé `kissh2021/bcc-docs` via l'API GitHub REST.
-- **Structure repo** : `_index.json` (registre des métadonnées) + fichiers `.md`/`.txt` dans `home/` et `archives/`.
-- **Tokens** :
-  - Readonly → `import.meta.env.VITE_GITHUB_READONLY_TOKEN` (variable d'env Vite, secret GitHub Actions).
-  - Admin → saisi par l'utilisateur dans l'UI, stocké en `localStorage` uniquement.
-  - **Ne jamais hardcoder un token dans le code source** — GitHub bloque le push.
-- **Injection VFS** : au démarrage, `injectGithubDocs()` fetch `_index.json` et injecte des nœuds avec `content: '__GITHUB__:<path>'` (sentinel lazy).
-- **Résolution lazy** : `resolveContent(content)` détecte le sentinel et fetch le contenu GitHub à la demande (à l'ouverture du doc).
-- **Cache index** : `getCachedIndex()` retourne le dernier index fetchés — utilisé par DocumentList pour edit/delete sans refetch.
-- **Rename/move** : si nom ou dossier change lors d'un edit → supprimer l'ancien fichier avant d'en créer un nouveau.
-- **État d'édition inter-vues** : `src/utils/docImportState.js` → `setEditDoc(doc)` / `getEditDoc()` / `clearEditDoc()` pour passer un doc de DocumentList à DocImportView.
-- **CORS** : configuré dans Nginx Proxy Manager (Custom Locations pour `/public.php/webdav/`). Le `if ($request_method = OPTIONS)` bloque NPM → utiliser uniquement les `add_header` sans bloc `if`.
-- **Nextcloud `occ`** : `docker exec -u www-data CONTAINER php occ config:system:set cors.allowed-domains 0 --value="*"` pour configurer CORS côté Nextcloud si besoin.
+Les mutations des documents et des comptes utilisent les services et adaptateurs décrits dans `ARCHITECTURE.md`. Le renommage et la mise à jour de l’index sont publiés ensemble. Le jeton administrateur reste en mémoire. Les paramètres du routeur transportent le document à modifier.
 
 ### Menu principal — items conditionnels
 - `ALL_ITEMS` contient un champ `minGroup` optionnel.
@@ -168,9 +136,9 @@ avant le handler du terminal, évitant ainsi le double-dispatch ("commande incon
 - `showGithubLoader(message)` : affiche l'overlay avec barre de progression animée + ticks sonores.
 - La barre monte à ~85% en ~1.2s (fausse progression), puis saute à 100% au `hideGithubLoader()`.
 - Son : `soundManager.playLoadTick()` en boucle (setInterval 120ms), `soundManager.playLoadDone()` à la fin.
-- **Temps minimum — liste documents** : `Promise.allSettled([injectGithubDocs(), delay(700)])` → 700ms.
-- **Temps minimum — ouverture fichier** : `Promise.allSettled([resolveContent(...), delay(400)])` → 400ms.
-- Le loader n'est PAS affiché au démarrage de l'app (`injectGithubDocs` est silencieux).
+- **Temps minimum — liste documents** : `Promise.allSettled([documents.sync(), delay(700)])` → 700ms.
+- **Temps minimum — ouverture fichier** : `Promise.allSettled([loadDocument(...), delay(400)])` → 400ms.
+- Le loader n'est PAS affiché au démarrage de l'app (`documents.sync` est silencieux).
 - `ls` et `cat` (console) affichent aussi le loader lors d'un accès GitHub.
 
 ### Boot sequence — masquage UI
@@ -188,14 +156,12 @@ avant le handler du terminal, évitant ainsi le double-dispatch ("commande incon
   - `hash_password(password)` — retourne le SHA-256 hex (utilisé par AccountsView pour créer/resetter les mots de passe).
 - **Token readonly** : embarqué dans le binaire Rust via `env!("GITHUB_READONLY_TOKEN")`. Défini dans `.cargo/config.toml` en local (gitignored), et comme secret GitHub en CI.
 - **`session.restore()`** est `async` — appelle `invoke('restore_session')` au démarrage. `main.js` l'attend avec `await`.
-- **Stockage client** : `localStorage` clé `bcc_session` → `{ id, username, group }`. Plus de token JWT côté JS.
+- **Stockage client** : `localStorage` clé `bcc_session` → `{ id }` pour les nouvelles sessions.
 - **Gestion des comptes** : `src/ui/AccountsView.js` — vue admin (minGroup: 'admin') pour créer/éditer/supprimer des utilisateurs via l'API GitHub admin. Même token admin que pour les documents.
-- `src/utils/githubUsers.js` — CRUD sur `_users.json` (miroir de `githubDocs.js`).
+- `src/services/accounts.js` gère les mutations de `_users.json`.
 - **Persistance fenêtre** : `tauri-plugin-window-state` sauvegarde automatiquement taille/position/maximisé de la fenêtre entre les sessions. Configuré dans `main.rs` + `capabilities/default.json` (`window-state:default`).
 - **Auto-updater** : `tauri-plugin-updater` + `src/utils/updater.js`. Vérifie les MAJ au démarrage via le manifeste `latest.json` des releases GitHub. Déclencher une release : `git tag v1.x.x && git push --tags`.
 - **Versioning automatique** : le workflow CI lit le tag Git (`v0.1.2` → `0.1.2`) et met à jour `package.json` + `src-tauri/tauri.conf.json` avant le build. Ne jamais modifier la version manuellement dans ces fichiers.
-- **Version courante** : `v0.1.2`.
-- **Workflow Git** : une seule branche `main`. Pas de branche `dev`. On travaille sur `main` et on pousse un tag `v*` quand on veut une release.
 
 ### Tauri — configuration et build
 - `src-tauri/tauri.conf.json` — config fenêtre, bundle NSIS Windows, endpoint updater.

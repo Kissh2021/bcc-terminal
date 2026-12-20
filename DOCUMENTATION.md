@@ -1,8 +1,8 @@
 # BCC Terminal — documentation
 
-Version : 0.3.3. Dernière modification : 14 octobre 2026.
+Base 0.3.3 avec les changements de la phase 0, en attente de publication.
 
-Application desktop Tauri 2 avec interface Vite et JavaScript. Les commandes de développement et les conventions sont décrites dans `AGENTS.md` ; les commandes du terminal dans `README.md`.
+Application desktop Tauri 2 avec interface Vite et JavaScript. Les commandes du terminal et de développement figurent dans `README.md`. Les conventions sont décrites dans `ARCHITECTURE.md`.
 
 ## Notes sur le style
 
@@ -27,3 +27,17 @@ Outil intégré imagegen, à partir de l'emblème fourni. Prompt : adapter le sc
 Prompt de la variante miniature (outil intégré imagegen) : simplifier radicalement l'emblème de référence en un sablier plein au centre d'un cercle épais, monochrome vert phosphore `#33ff33`, fond transparent, lisible à 16 et 32 px, sans texte, engrenages, lauriers, étoiles, grain, scanlines ou halo ; composition carrée centrée avec marge de sécurité.
 
 La séquence BIOS affiche le logo BCC ASCII historique défini dans `src/boot/bootFrames.js`, animé caractère par caractère par `src/boot/bootSequence.js`. Une touche permet de passer cette animation.
+
+## Sauvegarder et restaurer ses notes
+
+**SAUVEGARDER TOUT** produit un fichier `.bccnotes` version 3 avec les pages, la page active, les positions, les textes, les images, les liens et leurs points de passage. **EXPORTER** dans la barre de sélection conserve le format version 2 pour les seules notes sélectionnées. Un client ancien ne sait pas lire la sauvegarde complète version 3.
+
+**IMPORTER** ajoute les pages d’une sauvegarde complète au classeur actuel et ouvre la page qui était active. Une unique page vide est remplacée. Importer deux fois le même classeur ajoute deux copies. Les fichiers de notes v1 et v2 rejoignent la page active. Les identifiants déjà présents sur cette page sont ignorés. Une structure invalide est refusée avant modification.
+
+Les notes et images occupent le stockage local du profil. En cas d’alerte **NON ENREGISTRÉ**, conserver l’application ouverte, sauvegarder tout dans un fichier indépendant puis vérifier ce fichier. Libérer de la place et cliquer sur l’alerte pour réessayer. Les changements en mémoire ne survivent pas à un arrêt forcé. Si la lecture d’un classeur est impossible, conserver les données locales pour récupération avant toute réinitialisation.
+
+## Documents et comptes
+
+L’accès administrateur est à saisir à chaque session. Le client retire l’ancienne clé locale au démarrage et oublie le jeton en mémoire à la déconnexion. Le jeton doit permettre la lecture et l’écriture des contenus du dépôt documentaire. Les protections de sa branche par défaut restent applicables.
+
+En cas d’indisponibilité du réseau, la liste des archives peut être ancienne. En cas de conflit, conserver une copie du texte saisi puis rouvrir les archives et comparer avec la version publiée. Renommer vers un chemin déjà occupé est refusé. La lecture par l’API Contents est limitée aux contenus encodés en base64, avec une limite de 1 Mio appliquée aux nouvelles écritures par fichier.
